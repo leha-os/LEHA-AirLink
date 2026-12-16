@@ -1,25 +1,25 @@
 # LEHA AirLink v1.0.0
 
-Hệ thống kết nối và đồng bộ đa thiết bị (Laptop Windows, điện thoại Android, máy tính bảng Android) hoạt động song song trong cùng mạng nội bộ hoặc từ xa qua đường hầm HTTPS.
+A multi-device connection and sync system (Windows laptop, Android phone, Android tablet) running side by side on the same local network or remotely through an HTTPS tunnel.
 
-- **Tác giả:** `LEHA`
-- **Phiên bản:** `1.0.0`
-- **Giấy phép:** `MIT License` (`Copyright (c) 2026 LEHA`)
+- **Author:** `LEHA`
+- **Version:** `1.0.0`
+- **License:** `MIT License` (`Copyright (c) 2026 LEHA`)
 
-## Tính năng chính
+## Key Features
 
-- **Đồng bộ đa thiết bị (Mesh 3+ máy cùng lúc):** Tự động đồng bộ danh sách thiết bị (PC, điện thoại, máy tính bảng), Clipboard hai chiều và truyền tệp trực tiếp giữa mọi máy.
-- **Gửi tệp Offline (Store-and-Forward):** Gửi tệp trực tiếp tới máy đang tắt hoặc ngoại tuyến; ngay khi máy đích mở lên, tệp tự động tải về Bộ sưu tập/Thư mục nhận và hiển thị thông báo trên hệ thống.
-- **Remote PC & Điều khiển Android toàn quyền:**
-  - Luồng hình ảnh MJPEG độ trễ thấp tích hợp con trỏ chuột thật (Win32 BitBlt), 4 mức chất lượng (`Siêu mượt`, `Cân bằng`, `Rõ nét HD`, `Siêu nét`), đa màn hình, phóng to 400%, chạm trực tiếp/chuột ảo/kéo chọn, bàn phím tiếng Việt, chat và gửi tệp ngay trong phiên.
-  - Hỗ trợ điều khiển trực tiếp giữa điện thoại và máy tính bảng qua WiFi (`MediaProjection` + `AccessibilityService`) và phản chiếu 60fps trên PC (`scrcpy`/`ADB`).
-- **Màn hình phụ mở rộng (Extend Screen):** Chế độ toàn màn hình ngang chuyên dụng cho máy tính bảng (Tab S9/Z Fold) kết hợp chuyển chế độ hiển thị Windows (`Extend`/`Clone`) và trình hỗ trợ cài đặt Virtual Display Driver (`Install_Virtual_Display.bat`).
-- **Wake-on-LAN (WOL):** Tự lưu địa chỉ MAC máy tính để bật nguồn từ xa ngay từ máy tính bảng hoặc điện thoại.
+- **Multi-device mesh sync (3+ devices at once):** Automatically syncs the device list (PC, phone, tablet), two-way clipboard, and direct file transfer between every device.
+- **Offline file delivery (Store-and-Forward):** Send files straight to a device that is powered off or offline; as soon as the target device comes back, the files download automatically into the gallery/receive folder with a system notification.
+- **Remote PC and full Android control:**
+  - Low-latency MJPEG stream with the real mouse cursor (Win32 BitBlt), 4 quality levels (`Ultra Smooth`, `Balanced`, `HD Sharp`, `Ultra Sharp`), multi-monitor, 400% zoom, direct touch/virtual mouse/drag select, Vietnamese keyboard, in-session chat and file sending.
+  - Direct control between phone and tablet over WiFi (`MediaProjection` + `AccessibilityService`) and 60fps mirroring on PC (`scrcpy`/`ADB`).
+- **Extend Screen:** Dedicated landscape full-screen mode for tablets (Tab S9/Z Fold) combined with Windows display mode switching (`Extend`/`Clone`) and a Virtual Display Driver installer (`Install_Virtual_Display.bat`).
+- **Wake-on-LAN (WOL):** Saves the PC MAC address to power it on remotely from a tablet or phone.
 
-## Triển khai
+## Deployment
 
-- **Windows:** Chạy `Setup_Windows_Share.vbs` rồi mở `LEHA AirLink` (hoặc `LEHA_AirLink_Admin.vbs` khi cần điều khiển các cửa sổ chạy quyền Quản trị viên). Xuất file `.exe` bằng `BUILD_WINDOWS_EXE.bat`.
-- **Android (Điện thoại & Máy tính bảng):** Mở `android_app/` trong Android Studio hoặc chạy `.github/workflows/build-release.yml` để xuất `LEHA_AirLink_v1.0.0.apk`.
+- **Windows:** Run `Setup_Windows_Share.vbs`, then open `LEHA AirLink` (or `LEHA_AirLink_Admin.vbs` when controlling windows that run as Administrator). Build the `.exe` with `BUILD_WINDOWS_EXE.bat`.
+- **Android (Phone & Tablet):** Open `android_app/` in Android Studio or run `.github/workflows/build-release.yml` to produce `LEHA_AirLink_v1.0.0.apk`.
 
 ---
 
