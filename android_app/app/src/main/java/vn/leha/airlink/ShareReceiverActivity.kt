@@ -4,119 +4,79 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.lifecycleScope
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 /**
- * Instant Android System Share & Direct Share receiver.
- * Connects directly to cached PC IP (~30ms on LAN), auto-recovers via UDP 53410 if IP changed,
- * streams photos/videos/files or shared links, and closes automatically upon completion.
+ * Handles Android System Share Sheet intents (ACTION_SEND & ACTION_SEND_MULTIPLE)
+ * with a sleek Material 3 progress card.
  */
-class ShareReceiverActivity : AppCompatActivity() {
-
-    private lateinit var statusView: TextView
-    private lateinit var progressBar: ProgressBar
-
+class ShareReceiverActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val pad = (22 * resources.displayMetrics.density).toInt()
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
+        val uris = extractSharedUris(intent)
+        if (uris.isEmpty()) {
+            Toast.makeText(this, "Không có tệp hợp lệ để chia sẻ.", Toast.LENGTH_SHORT).show()
+            finish()
+            return
         }
 
-        val header = TextView(this).apply {
-            text = "LEHA AirLink — Gửi tức thì"
-            textSize = 17f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-        }
-        statusView = TextView(this).apply {
-            text = "Đang kết nối máy tính..."
-            setPadding(0, 14, 0, 14)
-        }
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-        }
-
-        box.addView(header)
-        box.addView(statusView)
-        box.addView(progressBar)
-        setContentView(box)
-
-        val targetId = resolveTargetDeviceId(intent)
-        val pairedHost = LanBridgeClient.getPreferredHost(this, targetId)
-        if (pairedHost == null) {
-            Toast.makeText(
-                this,
-                "Mở LEHA AirLink và ghép đôi máy tính 1 lần trước khi dùng menu Chia sẻ.",
-                Toast.LENGTH_LONG
-            ).show()
+        val savedUrl = LanBridgeClient.getSavedBridgeUrl(this)
+        if (savedUrl.isBlank()) {
+            Toast.makeText(this, "Hãy mở LEHA AirLink và quét mã QR máy tính một lần trước khi Share.", Toast.LENGTH_LONG).show()
             startActivity(Intent(this, MainActivity::class.java))
             finish()
             return
         }
 
-        val uris = extractSharedUris(intent)
-        val sharedText = intent?.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+        setContent {
+            var currentIndex by remember { mutableIntStateOf(1) }
+            var progress by remember { mutableIntStateOf(0) }
+            var currentName by remember { mutableStateOf("Đang chuẩn bị...") }
 
-        if (uris.isEmpty() && sharedText.isNullOrBlank()) {
-            Toast.makeText(this, "Không có dữ liệu hợp lệ để chia sẻ.", Toast.LENGTH_SHORT).show()
-            finish()
-            return
-        }
-
-        lifecycleScope.launch {
-            val liveHost = LanBridgeClient.resolveLiveHost(this@ShareReceiverActivity, pairedHost)
-
-            if (uris.isNotEmpty()) {
-                var success = 0
-                for ((index, uri) in uris.withIndex()) {
-                    val res = LanBridgeClient.uploadUri(this@ShareReceiverActivity, liveHost, uri) { pct ->
-                        runOnUiThread {
-                            progressBar.progress = pct
-                            statusView.text = "→ ${liveHost.name}: tệp ${index + 1}/${uris.size} ($pct%)"
+            LaunchedEffect(Unit) {
+                launch {
+                    var okCount = 0
+                    for ((idx, uri) in uris.withIndex()) {
+                        currentIndex = idx + 1
+                        currentName = LanBridgeClient.resolveDisplayName(this@ShareReceiverActivity, uri)
+                        val res = LanBridgeClient.uploadUri(this@ShareReceiverActivity, savedUrl, uri) { pct ->
+                            progress = pct
                         }
+                        if (res.isSuccess) okCount += 1
                     }
-                    if (res.isSuccess) success += 1
+                    Toast.makeText(
+                        this@ShareReceiverActivity,
+                        "LEHA AirLink: Đã gửi $okCount/${uris.size} mục sang máy tính!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    finish()
                 }
-                Toast.makeText(
-                    this@ShareReceiverActivity,
-                    "LEHA AirLink: Đã gửi xong $success/${uris.size} mục tới ${liveHost.name}",
-                    Toast.LENGTH_LONG
-                ).show()
-            } else if (!sharedText.isNullOrBlank()) {
-                progressBar.isIndeterminate = true
-                statusView.text = "Đang gửi liên kết / văn bản tới ${liveHost.name}..."
-                val res = LanBridgeClient.uploadText(liveHost, sharedText)
-                val msg = if (res.isSuccess) {
-                    "LEHA AirLink: Đã gửi liên kết sang ${liveHost.name}"
-                } else {
-                    "Không kết nối được ${liveHost.name} (${res.exceptionOrNull()?.message})"
-                }
-                Toast.makeText(this@ShareReceiverActivity, msg, Toast.LENGTH_LONG).show()
             }
 
-            finish()
-        }
-    }
-
-    private fun resolveTargetDeviceId(intent: Intent?): String? {
-        if (intent == null) return null
-        intent.getStringExtra(LanBridgeClient.EXTRA_DEVICE_ID)?.let { if (it.isNotBlank()) return it }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val shortcutId = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
-            if (!shortcutId.isNullOrBlank() && shortcutId.startsWith("pc_")) {
-                return shortcutId.removePrefix("pc_")
+            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF0D9488))) {
+                Surface(shape = RoundedCornerShape(20.dp), tonalElevation = 6.dp) {
+                    Column(modifier = Modifier.padding(22.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("LEHA AirLink — Chia sẻ sang PC", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text("Đang gửi ($currentIndex/${uris.size}): $currentName", fontSize = 13.sp, maxLines = 1)
+                        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+                        Text("$progress%", fontSize = 12.sp, color = Color(0xFF0D9488), fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
-        return null
     }
 
     @Suppress("DEPRECATION")

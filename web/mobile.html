@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>LEHA AirLink Mobile</title>
+  <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="512x512" href="/logo.png" />
+  <link rel="apple-touch-icon" href="/logo.png" />
+  <link rel="manifest" href="/manifest.json?t=__TOKEN__" />
+  <meta name="theme-color" content="#0d9488" />
+  <style>
+    :root {
+      --bg: #f4f7fa;
+      --card: #ffffff;
+      --sub: #f8fafc;
+      --ink: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --brand: #0d9488;
+      --brand-2: #0284c7;
+      --brand-soft: #f0fdfa;
+      --brand-border: #99f6e4;
+      --grad: linear-gradient(135deg, #0d9488 0%, #0284c7 100%);
+      --ok: #10b981;
+      --danger: #e11d48;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      padding: 14px;
+      padding-bottom: 40px;
+      min-height: 100vh;
+    }
+    .wrap { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #0f3d4c 60%, #0d9488 100%);
+      color: #fff;
+      padding: 15px 16px;
+      border-radius: 18px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16);
+    }
+    .hero-logo { width: 42px; height: 42px; border-radius: 11px; flex-shrink: 0; display: block; }
+    .hero h1 { font-size: 16.5px; font-weight: 800; margin-bottom: 2px; }
+    .hero p { font-size: 12px; color: #ccfbf1; }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 5px;
+      background: var(--card);
+      padding: 5px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+    }
+    .tab {
+      border: none;
+      background: transparent;
+      padding: 9px 4px;
+      border-radius: 10px;
+      font-weight: 700;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tab.active { background: var(--grad); color: #fff; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .hidden { display: none !important; }
+
+    .btn {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: none;
+      font-weight: 700;
+      font-size: 14px;
+      cursor: pointer;
+      text-align: center;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-family: inherit;
+    }
+    .btn-sm { width: auto; padding: 7px 11px; font-size: 12px; border-radius: 9px; }
+    .btn-primary { background: var(--grad); color: #fff; }
+    .btn-soft { background: var(--brand-soft); color: var(--brand); border: 1px solid var(--brand-border); }
+    .btn-outline { background: var(--card); color: var(--ink); border: 1px solid var(--border); }
+    .btn-danger { background: #fff1f2; color: var(--danger); border: 1px solid #fecdd3; }
+
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .row-wrap { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+    .item {
+      padding: 11px 12px;
+      border-radius: 12px;
+      background: var(--sub);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .entry-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 11px;
+      border-radius: 12px;
+      background: var(--sub);
+      border: 1px solid var(--border);
+    }
+    .entry-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+      cursor: pointer;
+    }
+    .entry-ico {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--brand-soft);
+      color: var(--brand);
+      border: 1px solid var(--brand-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 800;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    .entry-ico.folder { background: #fef3c7; color: #b45309; border-color: #fde68a; }
+    .entry-ico img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .entry-meta { min-width: 0; flex: 1; }
+    .name { font-weight: 700; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .meta { font-size: 11.5px; color: var(--muted); }
+
+    .bar { height: 6px; border-radius: 99px; background: var(--border); overflow: hidden; }
+    .fill { height: 100%; background: var(--grad); width: 0%; transition: width 0.14s linear; }
+    .fill.ok { background: var(--ok); }
+
+    .crumbs {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      background: var(--sub);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 9px;
+    }
+    .crumb {
+      border: none;
+      background: transparent;
+      color: var(--brand);
+      font-weight: 700;
+      font-size: 12px;
+      cursor: pointer;
+      padding: 2px 4px;
+      border-radius: 6px;
+    }
+    .crumb:hover { background: var(--brand-soft); }
+    .sep { color: var(--muted); }
+
+    .search-in {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--sub);
+      font-size: 13px;
+      color: var(--ink);
+      outline: none;
+    }
+    .search-in:focus { border-color: var(--brand); }
+
+    .root-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .root-tile {
+      border: 1px solid var(--border);
+      background: var(--sub);
+      border-radius: 12px;
+      padding: 12px 11px;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .root-tile:active { border-color: var(--brand); background: var(--brand-soft); }
+    .root-title { font-weight: 700; font-size: 13px; color: var(--ink); }
+    .root-sub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .section-tag {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      text-transform: uppercase;
+      margin-top: 2px;
+    }
+
+    .status-banner {
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--brand-soft);
+      border: 1px solid var(--brand-border);
+      font-size: 12.5px;
+      color: var(--ink);
+      line-height: 1.45;
+    }
+
+    .empty { text-align: center; color: var(--muted); font-size: 13px; padding: 18px 8px; }
+
+    /* Inline Mobile Preview Modal */
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.82);
+      z-index: 200;
+      display: flex;
+      flex-direction: column;
+      padding: 14px;
+      gap: 10px;
+    }
+    .modal-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: #fff;
+      gap: 10px;
+    }
+    .modal-title { font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .modal-body {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: auto;
+      background: #0b1120;
+      border-radius: 14px;
+      padding: 8px;
+    }
+    .modal-body img, .modal-body video { max-width: 100%; max-height: 100%; border-radius: 8px; }
+    .modal-body pre {
+      color: #e2e8f0;
+      font-size: 12px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      width: 100%;
+      align-self: flex-start;
+      padding: 8px;
+    }
+    .modal-body iframe { width: 100%; height: 100%; border: none; background: #fff; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <svg class="hero-logo" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LEHA AirLink Logo"><defs><linearGradient id="lehaBg_mob" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0f172a"/><stop offset="55%" stop-color="#0f3d4c"/><stop offset="100%" stop-color="#0d9488"/></linearGradient><linearGradient id="lehaAc_mob" x1="34" y1="28" x2="96" y2="96" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5eead4"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect x="4" y="4" width="120" height="120" rx="28" fill="url(#lehaBg_mob)"/><rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/><path d="M36 32C36 28.686 38.686 26 42 26H48C51.314 26 54 28.686 54 32V78H86C89.314 78 92 80.686 92 84V90C92 93.314 89.314 96 86 96H42C38.686 96 36 93.314 36 90V32Z" fill="#ffffff"/><path d="M66 58C72.627 58 78 63.373 78 70" stroke="url(#lehaAc_mob)" stroke-width="7.5" stroke-linecap="round"/><path d="M66 42C81.464 42 94 54.536 94 70" stroke="url(#lehaAc_mob)" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.88"/><circle cx="67" cy="69" r="5.5" fill="#2dd4bf"/></svg>
+      <div>
+        <h1>LEHA AirLink Mobile</h1>
+        <p>Đang liên kết với máy tính: <strong>__PC_NAME__</strong></p>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" data-pane="paneUp">Gửi PC</button>
+      <button class="tab" data-pane="paneDown">Tải từ PC</button>
+      <button class="tab" data-pane="paneBrowsePc">Duyệt PC</button>
+      <button class="tab" data-pane="paneSharePhone">Chia sẻ ĐT</button>
+      <button class="tab" data-pane="paneTools">Tiện ích</button>
+    </div>
+
+    <!-- PANE 1: UPLOAD TO PC -->
+    <div id="paneUp" class="card">
+      <input type="file" id="mediaIn" accept="image/*,video/*" multiple class="hidden" />
+      <input type="file" id="fileIn" multiple class="hidden" />
+      <button class="btn btn-primary" id="pickMedia">Gửi Ảnh/Video gốc lên PC</button>
+      <button class="btn btn-soft" id="pickFile">Gửi Tệp tài liệu bất kỳ</button>
+      <div id="upList" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+
+    <!-- PANE 2: QUICK STAGED DOWNLOADS FROM PC -->
+    <div id="paneDown" class="card hidden">
+      <button class="btn btn-soft" id="refreshBtn">Cập nhật danh sách để sẵn</button>
+      <div id="downList" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="empty">Đang tải danh sách từ máy tính...</div>
+      </div>
+    </div>
+
+    <!-- PANE 3: BROWSE PC FOLDERS & FILES -->
+    <div id="paneBrowsePc" class="card hidden">
+      <div class="crumbs" id="pcCrumbs"></div>
+      <div class="row">
+        <input type="text" id="pcSearch" class="search-in" placeholder="Tìm tệp hoặc thư mục trong mục hiện tại..." />
+        <button class="btn btn-soft btn-sm hidden" id="pcUploadHereBtn">+ Gửi vào đây</button>
+      </div>
+      <input type="file" id="pcFolderUploadIn" multiple class="hidden" />
+      <div id="pcUploadStatus" style="display:flex;flex-direction:column;gap:6px;"></div>
+      <div id="pcBrowserBody" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="empty">Đang tải danh sách ổ đĩa máy tính...</div>
+      </div>
+    </div>
+
+    <!-- PANE 4: SHARE PHONE FOLDER FOR PC TO BROWSE -->
+    <div id="paneSharePhone" class="card hidden">
+      <div class="status-banner" id="phoneShareBanner">
+        Chọn một thư mục trên điện thoại (ví dụ: <strong>DCIM</strong>, <strong>Download</strong>, <strong>Documents</strong>) để máy tính duyệt trực tiếp cây thư mục, xem ảnh và tải tệp bất kỳ theo yêu cầu.
+      </div>
+      <input type="file" id="phoneDirInput" webkitdirectory directory multiple class="hidden" />
+      <button class="btn btn-primary" id="pickPhoneDirBtn">Chọn thư mục điện thoại cho PC duyệt</button>
+      <button class="btn btn-danger hidden" id="stopPhoneShareBtn">Ngừng chia sẻ thư mục</button>
+      <div id="phoneShareLog" style="display:flex;flex-direction:column;gap:6px;"></div>
+    </div>
+  </div>
+
+
+    <!-- PANE 5: 2-WAY CLIPBOARD SYNC & REMOTE PC CONTROLS -->
+    <div id="paneTools" class="card hidden">
+      <div class="section-tag">ĐỒNG BỘ CLIPBOARD 2 CHIỀU (ĐT ⇄ PC)</div>
+      <div class="row">
+        <input type="text" id="mobClipInput" class="search-in" placeholder="Nhập hoặc dán text, link, OTP gửi sang PC..." />
+        <button class="btn btn-primary btn-sm" id="mobClipSendBtn">Gửi PC</button>
+      </div>
+      <div class="row">
+        <span class="meta">Nội dung Clipboard gần đây trên PC:</span>
+        <button class="btn btn-soft btn-sm" id="mobClipRefreshBtn">Làm mới</button>
+      </div>
+      <div id="mobClipList" style="display:flex;flex-direction:column;gap:7px;">
+        <div class="empty">Chưa có nội dung Clipboard nào.</div>
+      </div>
+
+      <div class="section-tag" style="margin-top:8px;">ĐIỀU KHIỂN MÁY TÍNH TỪ XA</div>
+      <div class="root-grid">
+        <button class="btn btn-danger" data-rc-act="lock_screen">🔒 Khóa màn hình PC</button>
+        <button class="btn btn-soft" data-rc-act="vol_mute">🔇 Tắt/Bật tiếng</button>
+        <button class="btn btn-outline" data-rc-act="vol_down">🔉 Giảm âm lượng</button>
+        <button class="btn btn-outline" data-rc-act="vol_up">🔊 Tăng âm lượng</button>
+        <button class="btn btn-outline" data-rc-act="media_prev">⏮ Bài trước</button>
+        <button class="btn btn-outline" data-rc-act="media_next">⏭ Bài tiếp</button>
+      </div>
+      <button class="btn btn-primary" data-rc-act="media_play_pause">⏯ Phát/Tạm dừng Media trên PC</button>
+      <div id="rcFeedback" class="meta" style="text-align:center;"></div>
+    </div>
+
+  <!-- Inline Preview Modal -->
+  <div id="previewModal" class="modal-bg hidden">
+    <div class="modal-top">
+      <div id="previewTitle" class="modal-title">Xem tệp</div>
+      <div class="row-wrap">
+        <a id="previewDlBtn" class="btn btn-primary btn-sm" href="#">Tải về</a>
+        <button id="previewCloseBtn" class="btn btn-outline btn-sm">Đóng</button>
+      </div>
+    </div>
+    <div id="previewBody" class="modal-body"></div>
+  </div>
+
+  <script>
+    (() => {
+      const TOKEN = "__TOKEN__";
+      const $ = (id) => document.getElementById(id);
+
+      let currentPcPath = "";
+      let pcEntriesCache = [];
+      let phoneId = "mob-" + Math.random().toString(36).slice(2, 10);
+      let sharedFileMap = new Map(); // rel_path -> File or FileSystemFileHandle
+      let sharingActive = false;
+
+      function fmtBytes(n) {
+        let v = Math.max(0, Number(n) || 0);
+        const u = ["B", "KB", "MB", "GB", "TB"];
+        let i = 0;
+        while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+        return i === 0 ? `${Math.round(v)} B` : `${v.toFixed(1)} ${u[i]}`;
+      }
+
+      function esc(s) {
+        return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      }
+
+      // Tab switcher
+      document.querySelectorAll(".tab").forEach((btn) => {
+        btn.onclick = () => {
+          document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+          btn.classList.add("active");
+          ["paneUp", "paneDown", "paneBrowsePc", "paneSharePhone", "paneTools"].forEach((pid) => {
+            $(pid).classList.toggle("hidden", pid !== btn.dataset.pane);
+          });
+          if (btn.dataset.pane === "paneDown") loadStagedFiles();
+          if (btn.dataset.pane === "paneBrowsePc") loadPcDir(currentPcPath);
+          if (btn.dataset.pane === "paneTools") loadMobileClipboard();
+        };
+      });
+
+      // --- PANE 1: UPLOAD ---
+      $("pickMedia").onclick = () => $("mediaIn").click();
+      $("pickFile").onclick = () => $("fileIn").click();
+      $("mediaIn").onchange = (e) => pushFiles(e.target.files, "media", null, $("upList"));
+      $("fileIn").onchange = (e) => pushFiles(e.target.files, "file", null, $("upList"));
+
+      async function pushFiles(list, mode, targetPcDir, container) {
+        for (const f of Array.from(list || [])) {
+          await sendOne(f, mode, targetPcDir, container);
+        }
+        $("mediaIn").value = "";
+        $("fileIn").value = "";
+        $("pcFolderUploadIn").value = "";
+        if (targetPcDir) loadPcDir(targetPcDir);
+      }
+
+      function sendOne(file, mode, targetPcDir, container) {
+        return new Promise((resolve) => {
+          const card = document.createElement("div");
+          card.className = "item";
+          card.innerHTML = `<div class="row"><div class="name"></div><div class="meta">0%</div></div><div class="bar"><div class="fill"></div></div>`;
+          card.querySelector(".name").textContent = `${file.name} (${fmtBytes(file.size)})`;
+          const st = card.querySelector(".meta");
+          const fg = card.querySelector(".fill");
+          container.prepend(card);
+
+          const xhr = new XMLHttpRequest();
+          const url = targetPcDir
+            ? `/api/pc/upload?t=${encodeURIComponent(TOKEN)}&dir=${encodeURIComponent(targetPcDir)}&name=${encodeURIComponent(file.name)}`
+            : `/api/upload?t=${encodeURIComponent(TOKEN)}&name=${encodeURIComponent(file.name)}&mode=${mode}`;
+          xhr.open("PUT", url, true);
+          xhr.upload.onprogress = (ev) => {
+            if (ev.lengthComputable) {
+              const p = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+              st.textContent = `${p}%`;
+              fg.style.width = `${p}%`;
+            }
+          };
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              st.textContent = "Hoàn tất";
+              fg.style.width = "100%";
+              fg.classList.add("ok");
+            } else {
+              st.textContent = "Thất bại";
+            }
+            resolve();
+          };
+          xhr.onerror = () => { st.textContent = "Mất kết nối"; resolve(); };
+          xhr.send(file);
+        });
+      }
+
+      // --- PANE 2: STAGED DOWNLOADS ---
+      $("refreshBtn").onclick = loadStagedFiles;
+      async function loadStagedFiles() {
+        const box = $("downList");
+        try {
+          const res = await fetch(`/api/files?t=${encodeURIComponent(TOKEN)}`, { cache: "no-store" });
+          const data = await res.json();
+          const files = data.files || [];
+          if (files.length === 0) {
+            box.innerHTML = '<div class="empty">Máy tính chưa đưa tệp nào vào kho để sẵn. Bạn có thể chuyển sang tab <strong>Duyệt PC</strong> để mở trực tiếp ổ đĩa máy tính!</div>';
+            return;
+          }
+          box.innerHTML = "";
+          for (const f of files) {
+            const card = document.createElement("div");
+            card.className = "entry-row";
+            const href = `/api/download/${encodeURIComponent(f.id)}?t=${encodeURIComponent(TOKEN)}`;
+            card.innerHTML = `<div class="entry-meta"><div class="name"></div><div class="meta">${fmtBytes(f.size)}</div></div><a class="btn btn-primary btn-sm" href="${href}">Tải về</a>`;
+            card.querySelector(".name").textContent = f.name;
+            box.appendChild(card);
+          }
+        } catch (_) {
+          box.innerHTML = '<div class="empty">Không kết nối được tới máy tính. Kiểm tra lại WiFi.</div>';
+        }
+      }
+
+      // --- PANE 3: BROWSE PC FOLDERS & FILES ---
+      $("pcUploadHereBtn").onclick = () => $("pcFolderUploadIn").click();
+      $("pcFolderUploadIn").onchange = (e) => {
+        if (currentPcPath) pushFiles(e.target.files, "file", currentPcPath, $("pcUploadStatus"));
+      };
+
+      let searchTimer = null;
+      $("pcSearch").oninput = () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+          if (currentPcPath) loadPcDir(currentPcPath, $("pcSearch").value.trim());
+        }, 250);
+      };
+
+      async function loadPcDir(pathStr = "", query = "") {
+        currentPcPath = pathStr;
+        const body = $("pcBrowserBody");
+        const crumbs = $("pcCrumbs");
+        $("pcUploadHereBtn").classList.toggle("hidden", !pathStr);
+        $("pcUploadStatus").innerHTML = "";
+
+        try {
+          const url = `/api/pc/list?t=${encodeURIComponent(TOKEN)}&path=${encodeURIComponent(pathStr)}&q=${encodeURIComponent(query)}`;
+          const res = await fetch(url, { cache: "no-store" });
+          const data = await res.json();
+          if (!data.ok) {
+            crumbs.innerHTML = '<button class="crumb" data-pc-nav="">Máy tính</button>';
+            body.innerHTML = `<div class="empty">${esc(data.error || "Không thể mở thư mục.")}</div>`;
+            return;
+          }
+
+          if (data.at_roots) {
+            crumbs.innerHTML = '<button class="crumb" data-pc-nav="">Máy tính (__PC_NAME__)</button>';
+            const roots = data.roots || {};
+            let html = "";
+            if (roots.quick && roots.quick.length) {
+              html += '<div class="section-tag">Thư mục nhanh &amp; Chia sẻ</div><div class="root-grid">';
+              html += roots.quick.map((r) => `
+                <button class="root-tile" data-pc-nav="${esc(r.path)}">
+                  <span class="root-title">📁 ${esc(r.name)}</span>
+                  <span class="root-sub">${esc(r.path)}</span>
+                </button>`).join("");
+              html += "</div>";
+            }
+            if (roots.drives && roots.drives.length) {
+              html += '<div class="section-tag">Ổ đĩa máy tính</div><div class="root-grid">';
+              html += roots.drives.map((d) => `
+                <button class="root-tile" data-pc-nav="${esc(d.path)}">
+                  <span class="root-title">💾 ${esc(d.name)}</span>
+                  <span class="root-sub">${esc(d.path)}</span>
+                </button>`).join("");
+              html += "</div>";
+            }
+            body.innerHTML = html || '<div class="empty">Chưa có thư mục nào được chia sẻ trên máy tính.</div>';
+            return;
+          }
+
+          // Render breadcrumbs
+          let cHtml = '<button class="crumb" data-pc-nav="">Máy tính</button>';
+          for (const b of (data.breadcrumbs || [])) {
+            cHtml += `<span class="sep">/</span><button class="crumb" data-pc-nav="${esc(b.path)}">${esc(b.name)}</button>`;
+          }
+          crumbs.innerHTML = cHtml;
+
+          const entries = data.entries || [];
+          pcEntriesCache = entries;
+          if (entries.length === 0) {
+            body.innerHTML = '<div class="empty">Thư mục trống hoặc không có kết quả phù hợp.</div>';
+            return;
+          }
+
+          body.innerHTML = entries.map((e, idx) => {
+            if (e.is_dir) {
+              return `
+                <div class="entry-row">
+                  <div class="entry-left" data-pc-nav="${esc(e.path)}">
+                    <div class="entry-ico folder">DIR</div>
+                    <div class="entry-meta">
+                      <div class="name">${esc(e.name)}</div>
+                      <div class="meta">Thư mục</div>
+                    </div>
+                  </div>
+                  <button class="btn btn-outline btn-sm" data-pc-nav="${esc(e.path)}">Mở</button>
+                </div>`;
+            }
+            const dlUrl = `/api/pc/file?t=${encodeURIComponent(TOKEN)}&path=${encodeURIComponent(e.path)}&inline=0`;
+            const inlineUrl = `/api/pc/file?t=${encodeURIComponent(TOKEN)}&path=${encodeURIComponent(e.path)}&inline=1`;
+            const ico = e.category === "image"
+              ? `<img src="${inlineUrl}" loading="lazy" alt="" />`
+              : esc((e.name.split(".").pop() || "FILE").slice(0, 4).toUpperCase());
+            const canPreview = ["image", "video", "audio", "pdf", "text"].includes(e.category);
+            return `
+              <div class="entry-row">
+                <div class="entry-left" ${canPreview ? `data-pc-preview="${idx}"` : ""}>
+                  <div class="entry-ico">${ico}</div>
+                  <div class="entry-meta">
+                    <div class="name">${esc(e.name)}</div>
+                    <div class="meta">${fmtBytes(e.size)}</div>
+                  </div>
+                </div>
+                <div class="row-wrap">
+                  ${canPreview ? `<button class="btn btn-soft btn-sm" data-pc-preview="${idx}">Xem</button>` : ""}
+                  <a class="btn btn-primary btn-sm" href="${dlUrl}">Tải</a>
+                </div>
+              </div>`;
+          }).join("");
+        } catch (_) {
+          body.innerHTML = '<div class="empty">Lỗi kết nối tới máy tính.</div>';
+        }
+      }
+
+      document.addEventListener("click", (e) => {
+        const nav = e.target.closest("[data-pc-nav]");
+        if (nav) {
+          $("pcSearch").value = "";
+          loadPcDir(nav.dataset.pcNav);
+          return;
+        }
+        const prev = e.target.closest("[data-pc-preview]");
+        if (prev) {
+          const entry = pcEntriesCache[Number(prev.dataset.pcPreview)];
+          if (entry) openPcPreview(entry);
+        }
+      });
+
+      async function openPcPreview(entry) {
+        const inlineUrl = `/api/pc/file?t=${encodeURIComponent(TOKEN)}&path=${encodeURIComponent(entry.path)}&inline=1`;
+        const dlUrl = `/api/pc/file?t=${encodeURIComponent(TOKEN)}&path=${encodeURIComponent(entry.path)}&inline=0`;
+        $("previewTitle").textContent = entry.name;
+        $("previewDlBtn").href = dlUrl;
+        const body = $("previewBody");
+        body.innerHTML = '<div style="color:#fff;">Đang tải xem trước...</div>';
+        $("previewModal").classList.remove("hidden");
+
+        if (entry.category === "image") {
+          body.innerHTML = `<img src="${inlineUrl}" alt="${esc(entry.name)}" />`;
+        } else if (entry.category === "video") {
+          body.innerHTML = `<video src="${inlineUrl}" controls autoplay playsinline></video>`;
+        } else if (entry.category === "audio") {
+          body.innerHTML = `<audio src="${inlineUrl}" controls autoplay style="width:100%;"></audio>`;
+        } else if (entry.category === "pdf") {
+          body.innerHTML = `<iframe src="${inlineUrl}"></iframe>`;
+        } else if (entry.category === "text") {
+          try {
+            const r = await fetch(inlineUrl);
+            const txt = (await r.text()).slice(0, 120000);
+            const pre = document.createElement("pre");
+            pre.textContent = txt;
+            body.innerHTML = "";
+            body.appendChild(pre);
+          } catch (_) {
+            body.innerHTML = '<div style="color:#fff;">Không đọc được nội dung tệp văn bản.</div>';
+          }
+        }
+      }
+
+      $("previewCloseBtn").onclick = () => {
+        $("previewBody").innerHTML = "";
+        $("previewModal").classList.add("hidden");
+      };
+
+      // --- PANE 4: SHARE PHONE FOLDER FOR PC TO BROWSE ---
+      function logShare(text) {
+        const el = document.createElement("div");
+        el.className = "item";
+        el.innerHTML = `<div class="meta">${new Date().toLocaleTimeString()} · ${esc(text)}</div>`;
+        $("phoneShareLog").prepend(el);
+      }
+
+      $("pickPhoneDirBtn").onclick = async () => {
+        // Use File System Access API when available; fallback to universal webkitdirectory input
+        if (window.showDirectoryPicker) {
+          try {
+            const dirHandle = await window.showDirectoryPicker({ mode: "read" });
+            await indexDirectoryHandle(dirHandle);
+            return;
+          } catch (err) {
+            if (err && err.name === "AbortError") return;
+          }
+        }
+        $("phoneDirInput").click();
+      };
+
+      async function indexDirectoryHandle(rootHandle) {
+        sharedFileMap.clear();
+        const entries = [];
+        async function walk(handle, prefix) {
+          for await (const [name, child] of handle.entries()) {
+            const rel = prefix ? `${prefix}/${name}` : name;
+            if (child.kind === "directory") {
+              await walk(child, rel);
+            } else {
+              try {
+                const f = await child.getFile();
+                sharedFileMap.set(rel, child);
+                entries.push({ rel_path: rel, name: f.name, size: f.size, mtime: (f.lastModified || 0) / 1000 });
+              } catch (_) {}
+            }
+          }
+        }
+        $("phoneShareBanner").textContent = "Đang lập chỉ mục cây thư mục trên điện thoại...";
+        await walk(rootHandle, "");
+        await publishPhoneIndex(rootHandle.name || "Thư mục điện thoại", entries);
+      }
+
+      $("phoneDirInput").onchange = async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (files.length === 0) return;
+        sharedFileMap.clear();
+        let rootLabel = "Thư mục điện thoại";
+        const entries = [];
+        for (const f of files) {
+          const rawRel = (f.webkitRelativePath || f.name).replace(/\/g, "/");
+          const parts = rawRel.split("/");
+          if (parts.length > 1) {
+            rootLabel = parts[0];
+          }
+          const rel = parts.length > 1 ? parts.slice(1).join("/") : rawRel;
+          sharedFileMap.set(rel, f);
+          entries.push({ rel_path: rel, name: f.name, size: f.size, mtime: (f.lastModified || 0) / 1000 });
+        }
+        $("phoneDirInput").value = "";
+        await publishPhoneIndex(rootLabel, entries);
+      };
+
+      async function publishPhoneIndex(rootLabel, entries) {
+        const res = await fetch(`/api/phone/index?t=${encodeURIComponent(TOKEN)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            phone_id: phoneId,
+            root_label: rootLabel,
+            entries: entries,
+          }),
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          $("phoneShareBanner").textContent = "Không thể đăng ký thư mục với máy tính: " + (data.error || "");
+          return;
+        }
+        sharingActive = true;
+        $("stopPhoneShareBtn").classList.remove("hidden");
+        $("phoneShareBanner").innerHTML =
+          `✅ Đang mở thư mục <strong>${esc(rootLabel)}</strong> (${data.file_count} tệp) cho máy tính duyệt.<br/>Hãy vào mục <strong>Duyệt tệp ĐT</strong> trên màn hình máy tính và giữ tab trình duyệt này đang mở.`;
+        logShare(`Đã chia sẻ "${rootLabel}" (${data.file_count} tệp) tới máy tính.`);
+        pollCommandsLoop();
+      }
+
+      async function pollCommandsLoop() {
+        while (sharingActive) {
+          try {
+            const res = await fetch(
+              `/api/phone/commands?t=${encodeURIComponent(TOKEN)}&phone_id=${encodeURIComponent(phoneId)}`,
+              { cache: "no-store" }
+            );
+            const data = await res.json();
+            if (data.ok && data.command) {
+              await fulfillCommand(data.command);
+            }
+          } catch (_) {
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+        }
+      }
+
+      async function fulfillCommand(cmd) {
+        const item = sharedFileMap.get(cmd.rel_path);
+        if (!item) return;
+        const fileObj = typeof item.getFile === "function" ? await item.getFile() : item;
+        const actionTxt = cmd.mode === "preview" ? "Xem trước" : "Tải về PC";
+        logShare(`Máy tính yêu cầu ${actionTxt}: ${fileObj.name} (${fmtBytes(fileObj.size)})`);
+        try {
+          await fetch(
+            `/api/phone/fulfill?t=${encodeURIComponent(TOKEN)}&cmd_id=${encodeURIComponent(cmd.cmd_id)}`,
+            { method: "PUT", body: fileObj }
+          );
+          logShare(`Hoàn tất gửi "${fileObj.name}" cho máy tính.`);
+        } catch (_) {
+          logShare(`Lỗi khi gửi "${fileObj.name}".`);
+        }
+      }
+
+      $("stopPhoneShareBtn").onclick = async () => {
+        sharingActive = false;
+        sharedFileMap.clear();
+        $("stopPhoneShareBtn").classList.add("hidden");
+        $("phoneShareBanner").textContent = "Đã ngừng chia sẻ thư mục điện thoại với máy tính.";
+        try {
+          await fetch(`/api/phone/unshare?t=${encodeURIComponent(TOKEN)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ phone_id: phoneId }),
+          });
+        } catch (_) {}
+      };
+
+      // --- PANE 5: 2-WAY CLIPBOARD & REMOTE CONTROLS ---
+      async function loadMobileClipboard() {
+        const box = $("mobClipList");
+        try {
+          const res = await fetch(`/api/clipboard?t=${encodeURIComponent(TOKEN)}`, { cache: "no-store" });
+          const data = await res.json();
+          const items = data.items || [];
+          if (items.length === 0) {
+            box.innerHTML = '<div class="empty">Chưa có nội dung Clipboard nào.</div>';
+            return;
+          }
+          box.innerHTML = "";
+          for (const it of items) {
+            const card = document.createElement("div");
+            card.className = "entry-row";
+            card.innerHTML = `<div class="entry-meta"><div class="name"></div><div class="meta">${esc(it.source)}</div></div><button class="btn btn-soft btn-sm">Chép</button>`;
+            card.querySelector(".name").textContent = it.text;
+            card.querySelector("button").onclick = () => {
+              navigator.clipboard?.writeText(it.text);
+              card.querySelector("button").textContent = "Đã chép";
+              setTimeout(() => { card.querySelector("button").textContent = "Chép"; }, 1200);
+            };
+            box.appendChild(card);
+          }
+        } catch (_) {
+          box.innerHTML = '<div class="empty">Không tải được Clipboard từ máy tính.</div>';
+        }
+      }
+
+      $("mobClipRefreshBtn").onclick = loadMobileClipboard;
+      $("mobClipSendBtn").onclick = async () => {
+        const inp = $("mobClipInput");
+        const txt = inp.value.trim();
+        if (!txt) return;
+        inp.value = "";
+        await fetch(`/api/clipboard?t=${encodeURIComponent(TOKEN)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: txt }),
+        });
+        loadMobileClipboard();
+      };
+
+      document.querySelectorAll("[data-rc-act]").forEach((btn) => {
+        btn.onclick = async () => {
+          const act = btn.dataset.rcAct;
+          $("rcFeedback").textContent = "Đang gửi lệnh...";
+          try {
+            const res = await fetch(`/api/remote-control?t=${encodeURIComponent(TOKEN)}`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: act }),
+            });
+            const data = await res.json();
+            $("rcFeedback").textContent = data.ok ? `✓ ${data.message}` : `⚠ ${data.error || "Bị từ chối"}`;
+          } catch (_) {
+            $("rcFeedback").textContent = "⚠ Mất kết nối tới máy tính.";
+          }
+        };
+      });
+
+    })();
+  </script>
+</body>
+</html>

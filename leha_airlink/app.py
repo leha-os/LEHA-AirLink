@@ -1,0 +1,418 @@
+"""Desktop application runtime coordinator, native Win32 icon binding, and window launcher."""
+
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import webbrowser
+from pathlib import Path
+from typing import List, Optional
+
+from . import __app_name__, __version__
+from .api_server import LocalAPIServer
+from .chat import ChatManager
+from .config import ConfigManager
+from .discovery import PeerDiscovery
+from .events import EventBus
+from .fs_explorer import PCFileExplorer, PhoneExplorerHub
+from .mobile_server import MobileBridgeServer
+from .pro_tools import ClipboardSyncHub
+from .tunnel import RemoteTunnelManager
+from .transfer import TransferEngine
+
+APP_USER_MODEL_ID = "LEHA.AirLink.Desktop.1"
+
+
+def _set_process_app_id() -> None:
+    """Register an explicit Windows AppUserModelID so the taskbar separates LEHA AirLink from browsers."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+    except Exception:
+        pass
+
+
+def _find_app_hwnds(title_keyword: str = "LEHA AirLink") -> List[int]:
+    """Enumerate visible top-level Win32 windows matching the application title."""
+    if os.name != "nt":
+        return []
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        hwnds: List[int] = []
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        def _cb(hwnd, _lparam):
+            if user32.IsWindowVisible(hwnd):
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length > 0:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(hwnd, buf, length + 1)
+                    if title_keyword in buf.value:
+                        hwnds.append(int(hwnd))
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(_cb), 0)
+        return hwnds
+    except Exception:
+        return []
+
+
+def _apply_win32_property_store_icon(hwnd: int, icon_path: Path) -> None:
+    """Set PKEY_AppUserModel_ID and PKEY_AppUserModel_RelaunchIconResource on HWND for Windows taskbar icon."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [
+                ("Data1", wintypes.DWORD),
+                ("Data2", wintypes.WORD),
+                ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
+        class PROPERTYKEY(ctypes.Structure):
+            _fields_ = [("fmtid", GUID), ("pid", wintypes.DWORD)]
+
+        class PROPVARIANT(ctypes.Structure):
+            _fields_ = [
+                ("vt", wintypes.WORD),
+                ("r1", wintypes.WORD),
+                ("r2", wintypes.WORD),
+                ("r3", wintypes.WORD),
+                ("val", ctypes.c_void_p),
+                ("pad", ctypes.c_void_p),
+            ]
+
+        # IID_IPropertyStore = {886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}
+        iid_ps = GUID(0x886D8EEB, 0x8CF2, 0x4446, (ctypes.c_ubyte * 8)(0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99))
+        # FMTID AppUserModel = {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}
+        fmtid_aum = GUID(0x9F4C2855, 0x9F79, 0x4B39, (ctypes.c_ubyte * 8)(0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3))
+
+        pkey_id = PROPERTYKEY(fmtid_aum, 5)        # PKEY_AppUserModel_ID
+        pkey_icon = PROPERTYKEY(fmtid_aum, 3)      # PKEY_AppUserModel_RelaunchIconResource
+        pkey_name = PROPERTYKEY(fmtid_aum, 4)      # PKEY_AppUserModel_RelaunchDisplayNameResource
+
+        shell32 = ctypes.windll.shell32
+        ole32 = ctypes.windll.ole32
+        ole32.CoInitialize(None)
+
+        ps_ptr = ctypes.c_void_p()
+        hr = shell32.SHGetPropertyStoreForWindow(
+            ctypes.c_void_p(hwnd),
+            ctypes.byref(iid_ps),
+            ctypes.byref(ps_ptr),
+        )
+        if hr != 0 or not ps_ptr.value:
+            return
+
+        # IPropertyStore vtable: 0=QI, 1=AddRef, 2=Release, 3=GetCount, 4=GetAt, 5=GetValue, 6=SetValue, 7=Commit
+        vtable = ctypes.cast(ctypes.cast(ps_ptr, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+        set_value_fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(PROPERTYKEY), ctypes.POINTER(PROPVARIANT))(vtable[6])
+        commit_fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(vtable[7])
+        release_fn = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])
+
+        VT_LPWSTR = 31
+
+        def set_str(pkey: PROPERTYKEY, text: str) -> None:
+            buf = ctypes.create_unicode_buffer(text)
+            pv = PROPVARIANT()
+            pv.vt = VT_LPWSTR
+            pv.val = ctypes.cast(buf, ctypes.c_void_p).value
+            set_value_fn(ps_ptr, ctypes.byref(pkey), ctypes.byref(pv))
+
+        set_str(pkey_id, APP_USER_MODEL_ID)
+        set_str(pkey_icon, f"{str(icon_path)},0")
+        set_str(pkey_name, __app_name__)
+        commit_fn(ps_ptr)
+        release_fn(ps_ptr)
+    except Exception:
+        return
+
+
+def _apply_windows_window_icon(icon_path: Path, title_keyword: str = "LEHA AirLink") -> None:
+    """Persistently apply the native .ico file to the desktop window title bar and taskbar."""
+    if os.name != "nt" or not icon_path.is_file():
+        return
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x0010
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+        GCLP_HICON = -14
+        GCLP_HICONSM = -34
+
+        hicon_small = user32.LoadImageW(None, str(icon_path), IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+        hicon_big = user32.LoadImageW(None, str(icon_path), IMAGE_ICON, 64, 64, LR_LOADFROMFILE)
+        if not hicon_small and not hicon_big:
+            return
+
+        set_class_ptr = getattr(user32, "SetClassLongPtrW", user32.SetClassLongW)
+        applied_props = set()
+
+        # Re-apply across several intervals so Chromium cannot revert WM_SETICON after page load
+        for delay in (0.35, 0.5, 0.7, 1.0, 1.5, 2.0, 2.5):
+            time.sleep(delay)
+            for hwnd in _find_app_hwnds(title_keyword):
+                if hicon_small:
+                    user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
+                    try:
+                        set_class_ptr(ctypes.c_void_p(hwnd), GCLP_HICONSM, ctypes.c_void_p(hicon_small))
+                    except Exception:
+                        pass
+                if hicon_big:
+                    user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
+                    try:
+                        set_class_ptr(ctypes.c_void_p(hwnd), GCLP_HICON, ctypes.c_void_p(hicon_big))
+                    except Exception:
+                        pass
+                if hwnd not in applied_props:
+                    _apply_win32_property_store_icon(hwnd, icon_path)
+                    applied_props.add(hwnd)
+    except Exception:
+        return
+
+
+def _focus_windows_app_window(title_keyword: str = "LEHA AirLink") -> None:
+    """Restore and bring an existing LEHA AirLink window to the foreground."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        SW_RESTORE = 9
+        for hwnd in _find_app_hwnds(title_keyword):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+            user32.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
+
+
+def _resolve_app_runtime() -> Optional[str]:
+    """Locate an installed Chromium-based runtime for dedicated desktop app-window framing."""
+    if os.name == "nt":
+        candidates = [
+            os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
+            os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
+            os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
+            os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
+            os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
+        ]
+        for path in candidates:
+            if path and os.path.isfile(path):
+                return path
+    elif sys.platform == "darwin":
+        for path in (
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ):
+            if os.path.isfile(path):
+                return path
+    else:
+        for cmd in ("microsoft-edge", "google-chrome", "chromium", "chromium-browser"):
+            found = shutil.which(cmd)
+            if found:
+                return found
+    return None
+
+
+class LehaAirLinkApp:
+    """Manages lifecycle of all network daemons and desktop presentation window."""
+
+    def __init__(
+        self,
+        base_dir: Optional[Path] = None,
+        headless: bool = False,
+        minimized: bool = False,
+        initial_share_paths: Optional[List[str]] = None,
+    ) -> None:
+        _set_process_app_id()
+        self._base_dir = base_dir or Path(__file__).resolve().parent.parent
+        self._web_dir = self._base_dir / "web"
+        self._assets_dir = self._base_dir / "assets"
+        self._headless = headless
+        self._minimized = minimized
+        self._initial_share_paths = initial_share_paths or []
+        self._stop_event = threading.Event()
+        self._url = ""
+
+        self.config = ConfigManager()
+        self.bus = EventBus()
+        self.chat = ChatManager(self.config, self.bus)
+        self.transfer = TransferEngine(self.config, self.bus, self.chat)
+        self.pc_explorer = PCFileExplorer(self.config)
+        self.phone_hub = PhoneExplorerHub(self.config, self.bus, self.transfer)
+        self.clipboard = ClipboardSyncHub(self.config, self.bus)
+        self.discovery = PeerDiscovery(
+            self.config,
+            self.bus,
+            on_group_chat=self.chat.handle_incoming_group_chat,
+            on_phone_agent=lambda msg: self.phone_hub.register_native_agent(
+                msg.get("device_id", msg.get("sender_ip", "android")),
+                msg.get("name", "Android"),
+                msg.get("sender_ip", ""),
+                int(msg.get("port", 53413)),
+            ),
+        )
+        self.chat.bind_discovery(self.discovery)
+        self.mobile = MobileBridgeServer(
+            self.config,
+            self.bus,
+            self.transfer,
+            self._web_dir,
+            self.pc_explorer,
+            self.phone_hub,
+            self.clipboard,
+        )
+        self.tunnel = RemoteTunnelManager(self._base_dir, self.bus, lambda: self.mobile.token)
+        self.api = LocalAPIServer(
+            config=self.config,
+            bus=self.bus,
+            discovery=self.discovery,
+            transfer=self.transfer,
+            chat=self.chat,
+            mobile=self.mobile,
+            pc_explorer=self.pc_explorer,
+            phone_hub=self.phone_hub,
+            clipboard_hub=self.clipboard,
+            tunnel=self.tunnel,
+            web_dir=self._web_dir,
+            on_shutdown=self.shutdown,
+            on_focus_window=self.focus_or_reopen_window,
+        )
+        self._ui_proc: Optional[subprocess.Popen] = None
+
+    def start_services(self) -> str:
+        self.discovery.start()
+        self.transfer.start()
+        self.chat.start()
+        self.mobile.start()
+        self.clipboard.start()
+        port = self.api.start()
+        self._url = f"http://127.0.0.1:{port}"
+        if self._initial_share_paths:
+            self.api.enqueue_shared_paths(self._initial_share_paths)
+        return self._url
+
+    def focus_or_reopen_window(self) -> None:
+        if self._headless:
+            return
+        if self._ui_proc is not None and self._ui_proc.poll() is None:
+            _focus_windows_app_window(__app_name__)
+        elif self._url:
+            self._open_window(self._url)
+
+    def shutdown(self) -> None:
+        if self._stop_event.is_set():
+            return
+        self._stop_event.set()
+        self.tunnel.stop_tunnel()
+        self.clipboard.stop()
+        self.mobile.stop()
+        self.transfer.stop()
+        self.discovery.stop()
+        self.chat.stop()
+        self.api.stop()
+        if self._ui_proc and self._ui_proc.poll() is None:
+            try:
+                self._ui_proc.terminate()
+            except OSError:
+                pass
+
+    def run(self) -> None:
+        url = self.start_services()
+        signal.signal(signal.SIGINT, lambda *_: self.shutdown())
+        if hasattr(signal, "SIGTERM"):
+            signal.signal(signal.SIGTERM, lambda *_: self.shutdown())
+
+        if self._headless:
+            print(f"{__app_name__} v{__version__} listening at {url}")
+            while not self._stop_event.is_set():
+                self._stop_event.wait(0.5)
+            return
+
+        if not self._minimized:
+            self._open_window(url)
+
+        while not self._stop_event.is_set():
+            if self._ui_proc is not None and self._ui_proc.poll() is not None:
+                if not self.config.get("keep_background_service", False):
+                    self.shutdown()
+                    break
+                self._ui_proc = None
+            self._stop_event.wait(0.5)
+
+    def _open_window(self, url: str) -> None:
+        icon_file = self._assets_dir / "leha_airlink.ico"
+
+        try:
+            import webview  # type: ignore
+
+            threading.Thread(target=self._close_webview_on_stop, args=(webview,), daemon=True).start()
+            threading.Thread(
+                target=_apply_windows_window_icon,
+                args=(icon_file, __app_name__),
+                daemon=True,
+            ).start()
+            webview.create_window(
+                f"{__app_name__} v{__version__}",
+                url,
+                width=1280,
+                height=820,
+                min_size=(980, 640),
+            )
+            webview.start()
+            self.shutdown()
+            return
+        except ImportError:
+            pass
+
+        runtime = _resolve_app_runtime()
+        if runtime:
+            profile_dir = Path(tempfile.gettempdir()) / "leha_airlink_v1_app_profile"
+            profile_dir.mkdir(parents=True, exist_ok=True)
+            cmd = [
+                runtime,
+                f"--app={url}",
+                "--window-size=1280,820",
+                f"--user-data-dir={profile_dir}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-features=TranslateUI",
+            ]
+            try:
+                self._ui_proc = subprocess.Popen(cmd)
+                threading.Thread(
+                    target=_apply_windows_window_icon,
+                    args=(icon_file, __app_name__),
+                    daemon=True,
+                ).start()
+                return
+            except OSError:
+                pass
+
+        webbrowser.open(url)
+
+    def _close_webview_on_stop(self, webview_mod) -> None:
+        self._stop_event.wait()
+        try:
+            for win in list(webview_mod.windows):
+                win.destroy()
+        except Exception:
+            pass

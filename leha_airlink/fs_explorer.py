@@ -1,0 +1,724 @@
+"""Two-way remote filesystem explorer for PC-to-Phone and Phone-to-PC browsing."""
+
+import ctypes
+import datetime
+import json
+import mimetypes
+import os
+import queue
+import string
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from . import PORT_PHONE_AGENT_HTTP
+from .config import ConfigManager
+from .events import EventBus
+from .transfer import TransferEngine
+from .utils import resolve_destination_path, sanitize_filename
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".svg"}
+VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
+AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac"}
+TEXT_EXTS = {".txt", ".md", ".json", ".csv", ".log", ".xml", ".yaml", ".yml", ".py", ".js", ".html", ".css", ".ini"}
+ARCHIVE_EXTS = {".zip", ".rar", ".7z", ".tar", ".gz"}
+
+SKIP_DIR_NAMES = {"$recycle.bin", "system volume information", "recovery", "msocache"}
+
+
+def classify_extension(name: str) -> str:
+    ext = Path(name).suffix.lower()
+    if ext in IMAGE_EXTS:
+        return "image"
+    if ext in VIDEO_EXTS:
+        return "video"
+    if ext in AUDIO_EXTS:
+        return "audio"
+    if ext == ".pdf":
+        return "pdf"
+    if ext in TEXT_EXTS:
+        return "text"
+    if ext in ARCHIVE_EXTS:
+        return "archive"
+    return "file"
+
+
+def _list_os_drives() -> List[Dict]:
+    drives: List[Dict] = []
+    if os.name == "nt":
+        try:
+            bitmask = ctypes.windll.kernel32.GetLogicalDrives()
+            for idx, letter in enumerate(string.ascii_uppercase):
+                if bitmask & (1 << idx):
+                    root = f"{letter}:\\"
+                    if os.path.exists(root):
+                        drives.append({"name": f"Ổ đĩa ({letter}:)", "path": root, "kind": "drive"})
+        except Exception:
+            for letter in ("C", "D", "E", "F"):
+                root = f"{letter}:\\"
+                if os.path.exists(root):
+                    drives.append({"name": f"Ổ đĩa ({letter}:)", "path": root, "kind": "drive"})
+    else:
+        drives.append({"name": "Root (/)", "path": "/", "kind": "drive"})
+        home = str(Path.home())
+        if home != "/":
+            drives.append({"name": f"Home ({Path.home().name})", "path": home, "kind": "home"})
+    return drives
+
+
+class PCFileExplorer:
+    """Provides safe, scope-aware browsing of local PC directories for authorized mobile clients."""
+
+    def __init__(self, config: ConfigManager) -> None:
+        self._config = config
+
+    def is_enabled(self) -> bool:
+        return bool(self._config.get("pc_browse_enabled", True))
+
+    def _allowed_shared_roots(self) -> List[Path]:
+        roots: List[Path] = []
+        raw_list = list(self._config.get("pc_shared_roots", []) or [])
+        recv = self._config.get("receive_dir", "")
+        if recv and recv not in raw_list:
+            raw_list.insert(0, recv)
+        for item in raw_list:
+            try:
+                p = Path(item).resolve()
+                if p.exists() and p.is_dir() and p not in roots:
+                    roots.append(p)
+            except OSError:
+                continue
+        return roots
+
+    def get_roots(self) -> Dict:
+        scope = self._config.get("pc_browse_scope", "full")
+        if scope == "shared_only":
+            shared = [
+                {"name": p.name or str(p), "path": str(p), "kind": "shared"}
+                for p in self._allowed_shared_roots()
+            ]
+            return {"scope": scope, "quick": shared, "drives": []}
+
+        home = Path.home()
+        quick_candidates = [
+            ("Desktop", home / "Desktop"),
+            ("Downloads", home / "Downloads"),
+            ("Documents", home / "Documents"),
+            ("Pictures", home / "Pictures"),
+            ("Videos", home / "Videos"),
+            ("LEHA AirLink", Path(self._config.get("receive_dir"))),
+        ]
+        quick: List[Dict] = []
+        seen = set()
+        for label, p in quick_candidates:
+            try:
+                rp = p.resolve()
+                if rp.exists() and rp.is_dir() and str(rp) not in seen:
+                    seen.add(str(rp))
+                    quick.append({"name": label, "path": str(rp), "kind": "quick"})
+            except OSError:
+                continue
+
+        for raw in self._config.get("pc_shared_roots", []) or []:
+            try:
+                rp = Path(raw).resolve()
+                if rp.exists() and rp.is_dir() and str(rp) not in seen:
+                    seen.add(str(rp))
+                    quick.append({"name": rp.name or str(rp), "path": str(rp), "kind": "shared"})
+            except OSError:
+                continue
+
+        return {"scope": scope, "quick": quick, "drives": _list_os_drives()}
+
+    def validate_path(self, raw_path: str) -> Optional[Path]:
+        if not raw_path:
+            return None
+        try:
+            target = Path(raw_path).resolve()
+        except OSError:
+            return None
+
+        scope = self._config.get("pc_browse_scope", "full")
+        if scope == "shared_only":
+            allowed = self._allowed_shared_roots()
+            for root in allowed:
+                try:
+                    if target == root or target.is_relative_to(root):
+                        return target
+                except ValueError:
+                    continue
+            return None
+        return target
+
+    def list_directory(self, raw_path: str = "", query: str = "") -> Dict:
+        if not self.is_enabled():
+            return {"ok": False, "error": "Tính năng duyệt tệp máy tính đang bị tắt trên PC."}
+
+        if not raw_path:
+            roots = self.get_roots()
+            return {"ok": True, "at_roots": True, "roots": roots, "path": "", "parent": "", "breadcrumbs": [], "entries": []}
+
+        target = self.validate_path(raw_path)
+        if not target or not target.exists() or not target.is_dir():
+            return {"ok": False, "error": "Thư mục không tồn tại hoặc không được phép truy cập."}
+
+        q_lower = (query or "").strip().lower()
+        folders: List[Dict] = []
+        files: List[Dict] = []
+
+        try:
+            with os.scandir(target) as it:
+                for entry in it:
+                    name = entry.name
+                    if name.lower() in SKIP_DIR_NAMES:
+                        continue
+                    if q_lower and q_lower not in name.lower():
+                        continue
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                    except OSError:
+                        continue
+
+                    item = {
+                        "name": name,
+                        "path": str(Path(entry.path)),
+                        "is_dir": is_dir,
+                        "size": 0 if is_dir else st.st_size,
+                        "mtime": st.st_mtime,
+                        "category": "folder" if is_dir else classify_extension(name),
+                    }
+                    if is_dir:
+                        folders.append(item)
+                    else:
+                        files.append(item)
+        except PermissionError:
+            return {"ok": False, "error": "Hệ điều hành từ chối quyền đọc thư mục này."}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+
+        folders.sort(key=lambda x: x["name"].lower())
+        files.sort(key=lambda x: x["name"].lower())
+
+        # Build parent and breadcrumbs respecting scope
+        parent_str = ""
+        parent = target.parent
+        if parent != target and self.validate_path(str(parent)) is not None:
+            parent_str = str(parent)
+
+        breadcrumbs: List[Dict] = []
+        cur = target
+        chain: List[Path] = []
+        while True:
+            if self.validate_path(str(cur)) is None:
+                break
+            chain.append(cur)
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+        for p in reversed(chain):
+            breadcrumbs.append({"name": p.name or str(p), "path": str(p)})
+
+        return {
+            "ok": True,
+            "at_roots": False,
+            "path": str(target),
+            "parent": parent_str,
+            "breadcrumbs": breadcrumbs,
+            "entries": folders + files,
+            "total_folders": len(folders),
+            "total_files": len(files),
+        }
+
+
+class PhoneExplorerHub:
+    """Bridges PC Desktop Explorer to Phone storage via Browser Folder Bridge or Native Android Agent."""
+
+    BROWSER_STALE_SECONDS = 120.0
+    AGENT_STALE_SECONDS = 30.0
+
+    def __init__(self, config: ConfigManager, bus: EventBus, transfer: TransferEngine) -> None:
+        self._config = config
+        self._bus = bus
+        self._transfer = transfer
+        self._lock = threading.RLock()
+        self._browser_devices: Dict[str, Dict] = {}
+        self._native_agents: Dict[str, Dict] = {}
+        self._cmd_queues: Dict[str, queue.Queue] = {}
+        self._pending_cmds: Dict[str, Dict] = {}
+        self._preview_dir = Path(tempfile.gettempdir()) / "leha_airlink_phone_previews"
+        self._preview_dir.mkdir(parents=True, exist_ok=True)
+
+    # --- Mode A: Zero-install Browser Folder Bridge ---
+    def register_browser_index(
+        self,
+        phone_id: str,
+        device_name: str,
+        ip: str,
+        root_label: str,
+        entries: List[Dict],
+    ) -> Dict:
+        normalized: Dict[str, Dict] = {}
+        for raw in entries:
+            rel = str(raw.get("rel_path") or raw.get("name") or "").replace("\\", "/").strip("/")
+            if not rel:
+                continue
+            name = rel.split("/")[-1]
+            normalized[rel] = {
+                "rel_path": rel,
+                "name": name,
+                "size": int(raw.get("size", 0)),
+                "mtime": float(raw.get("mtime", 0)),
+                "category": classify_extension(name),
+            }
+
+        with self._lock:
+            self._browser_devices[phone_id] = {
+                "id": phone_id,
+                "kind": "browser",
+                "name": device_name or f"Mobile ({ip})",
+                "ip": ip,
+                "root_label": root_label or "Thư mục điện thoại",
+                "files": normalized,
+                "file_count": len(normalized),
+                "last_seen": time.time(),
+            }
+            self._cmd_queues.setdefault(phone_id, queue.Queue(maxsize=64))
+        self._bus.publish("phone_fs_updated", {"devices": self.list_devices()})
+        return {"ok": True, "phone_id": phone_id, "file_count": len(normalized)}
+
+    def unregister_browser_device(self, phone_id: str) -> None:
+        with self._lock:
+            self._browser_devices.pop(phone_id, None)
+            self._cmd_queues.pop(phone_id, None)
+        self._bus.publish("phone_fs_updated", {"devices": self.list_devices()})
+
+    def touch_browser_device(self, phone_id: str) -> None:
+        with self._lock:
+            dev = self._browser_devices.get(phone_id)
+            if dev:
+                dev["last_seen"] = time.time()
+
+    def poll_browser_command(self, phone_id: str, timeout: float = 18.0) -> Optional[Dict]:
+        self.touch_browser_device(phone_id)
+        with self._lock:
+            q = self._cmd_queues.get(phone_id)
+        if not q:
+            return None
+        try:
+            cmd = q.get(timeout=timeout)
+            self.touch_browser_device(phone_id)
+            return cmd
+        except queue.Empty:
+            self.touch_browser_device(phone_id)
+            return None
+
+    def fulfill_browser_command(self, cmd_id: str, rfile, total_len: int) -> Tuple[int, Dict]:
+        with self._lock:
+            pending = self._pending_cmds.get(cmd_id)
+        if not pending:
+            return 404, {"ok": False, "error": "Command expired or unknown."}
+
+        mode = pending["mode"]
+        rel_path = pending["rel_path"]
+        file_name = sanitize_filename(rel_path.split("/")[-1])
+        peer_name = pending["peer_name"]
+        peer_ip = pending["peer_ip"]
+
+        try:
+            if mode == "preview":
+                ext = Path(file_name).suffix.lower() or ".bin"
+                dest = self._preview_dir / f"{cmd_id}{ext}"
+                remaining = total_len
+                with open(dest, "wb") as fp:
+                    while remaining > 0:
+                        chunk = rfile.read(min(262144, remaining))
+                        if not chunk:
+                            break
+                        fp.write(chunk)
+                        remaining -= len(chunk)
+                pending["result"] = {"ok": True, "path": str(dest), "name": file_name}
+                pending["event"].set()
+                return 200, {"ok": True}
+
+            # Download directly into PC receive folder with live TransferEngine progress
+            now_dt = datetime.datetime.now()
+            base = Path(self._config.get("receive_dir")) / "Mobile" / now_dt.strftime("%Y-%m-%d")
+            policy = self._config.get("duplicate_policy", "rename")
+            dest_path, action = resolve_destination_path(base, file_name, policy)
+            cat = classify_extension(file_name)
+
+            tid = uuid.uuid4().hex[:12]
+            started = time.time()
+            self._transfer.register_transfer(
+                {
+                    "id": tid,
+                    "scope": "mobile",
+                    "direction": "receive",
+                    "peer_name": peer_name,
+                    "peer_ip": peer_ip,
+                    "label": dest_path.name if dest_path else file_name,
+                    "file_count": 1,
+                    "total_bytes": total_len,
+                    "transferred_bytes": 0,
+                    "speed_bps": 0,
+                    "progress": 0,
+                    "status": "active",
+                    "saved_path": str(dest_path) if dest_path else "",
+                    "saved_dir": str(dest_path.parent) if dest_path else str(base),
+                    "is_image": cat == "image",
+                    "error": "",
+                    "created_at": started,
+                }
+            )
+
+            remaining = total_len
+            received = 0
+            last_emit = 0.0
+            if dest_path is None:
+                while remaining > 0:
+                    chunk = rfile.read(min(262144, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                self._transfer.update_transfer(
+                    tid, {"transferred_bytes": total_len, "progress": 100, "status": "skipped"}
+                )
+                pending["result"] = {"ok": True, "action": "skipped", "saved_path": "", "saved_dir": str(base)}
+                pending["event"].set()
+                return 200, {"ok": True}
+
+            tmp_path = dest_path.with_name(dest_path.name + ".airlink_part")
+            with open(tmp_path, "wb") as fp:
+                while remaining > 0:
+                    chunk = rfile.read(min(262144, remaining))
+                    if not chunk:
+                        raise ConnectionError("Phone stream ended prematurely.")
+                    fp.write(chunk)
+                    remaining -= len(chunk)
+                    received += len(chunk)
+                    now = time.time()
+                    if now - last_emit >= 0.15:
+                        elapsed = max(0.05, now - started)
+                        pct = int((received / total_len) * 100) if total_len else 100
+                        self._transfer.update_transfer(
+                            tid,
+                            {
+                                "transferred_bytes": received,
+                                "speed_bps": int(received / elapsed),
+                                "progress": min(100, pct),
+                            },
+                        )
+                        last_emit = now
+            os.replace(tmp_path, dest_path)
+            elapsed = max(0.05, time.time() - started)
+            self._transfer.update_transfer(
+                tid,
+                {
+                    "transferred_bytes": total_len,
+                    "speed_bps": int(total_len / elapsed),
+                    "progress": 100,
+                    "status": "completed",
+                    "saved_path": str(dest_path),
+                    "saved_dir": str(dest_path.parent),
+                },
+            )
+            pending["result"] = {
+                "ok": True,
+                "action": action,
+                "saved_path": str(dest_path),
+                "saved_dir": str(dest_path.parent),
+                "transfer_id": tid,
+            }
+            pending["event"].set()
+            return 200, {"ok": True}
+        except Exception as exc:
+            pending["result"] = {"ok": False, "error": str(exc)}
+            pending["event"].set()
+            return 500, {"ok": False, "error": str(exc)}
+
+    # --- Mode B: Native Android Storage Server (port 53413) ---
+    def register_native_agent(self, phone_id: str, name: str, ip: str, port: int = PORT_PHONE_AGENT_HTTP) -> None:
+        changed = False
+        with self._lock:
+            existing = self._native_agents.get(phone_id)
+            rec = {
+                "id": phone_id,
+                "kind": "agent",
+                "name": name or f"Android ({ip})",
+                "ip": ip,
+                "port": int(port or PORT_PHONE_AGENT_HTTP),
+                "root_label": "Bộ nhớ điện thoại",
+                "last_seen": time.time(),
+            }
+            if not existing or existing["ip"] != ip or existing["name"] != name:
+                changed = True
+            self._native_agents[phone_id] = rec
+        if changed:
+            self._bus.publish("phone_fs_updated", {"devices": self.list_devices()})
+
+    def probe_native_agent(self, ip: str, port: int = PORT_PHONE_AGENT_HTTP) -> Dict:
+        clean_ip = ip.strip()
+        if not clean_ip:
+            return {"ok": False, "error": "Địa chỉ IP trống."}
+        try:
+            with urllib.request.urlopen(f"http://{clean_ip}:{port}/api/fs/info", timeout=3.5) as r:
+                info = json.loads(r.read().decode("utf-8"))
+                pid = info.get("device_id") or f"android-{clean_ip}"
+                self.register_native_agent(pid, info.get("name") or f"Android ({clean_ip})", clean_ip, port)
+                return {"ok": True, "device_id": pid, "name": info.get("name", clean_ip)}
+        except Exception as exc:
+            return {"ok": False, "error": f"Không kết nối được tới {clean_ip}:{port} ({exc})"}
+
+    # --- Unified PC Desktop Explorer APIs ---
+    def list_devices(self) -> List[Dict]:
+        now = time.time()
+        out: List[Dict] = []
+        with self._lock:
+            for pid, dev in list(self._browser_devices.items()):
+                if now - dev["last_seen"] > self.BROWSER_STALE_SECONDS:
+                    del self._browser_devices[pid]
+                    self._cmd_queues.pop(pid, None)
+                    continue
+                out.append(
+                    {
+                        "id": dev["id"],
+                        "kind": "browser",
+                        "name": dev["name"],
+                        "ip": dev["ip"],
+                        "root_label": dev["root_label"],
+                        "file_count": dev["file_count"],
+                    }
+                )
+            for pid, ag in list(self._native_agents.items()):
+                if now - ag["last_seen"] > self.AGENT_STALE_SECONDS:
+                    del self._native_agents[pid]
+                    continue
+                out.append(
+                    {
+                        "id": ag["id"],
+                        "kind": "agent",
+                        "name": ag["name"],
+                        "ip": ag["ip"],
+                        "port": ag["port"],
+                        "root_label": ag["root_label"],
+                        "file_count": -1,
+                    }
+                )
+        return out
+
+    def list_phone_dir(self, phone_id: str, sub_path: str = "", query: str = "") -> Dict:
+        with self._lock:
+            bdev = self._browser_devices.get(phone_id)
+            agent = self._native_agents.get(phone_id)
+
+        if bdev:
+            return self._list_browser_dir(bdev, sub_path, query)
+
+        if agent:
+            try:
+                qs = urllib.parse.urlencode({"path": sub_path, "q": query})
+                url = f"http://{agent['ip']}:{agent['port']}/api/fs/list?{qs}"
+                with urllib.request.urlopen(url, timeout=6) as r:
+                    data = json.loads(r.read().decode("utf-8"))
+                    data["kind"] = "agent"
+                    return data
+            except Exception as exc:
+                return {"ok": False, "error": f"Mất kết nối tới điện thoại: {exc}"}
+
+        return {"ok": False, "error": "Điện thoại không còn chia sẻ thư mục. Hãy mở lại trên điện thoại."}
+
+    def _list_browser_dir(self, dev: Dict, sub_path: str, query: str) -> Dict:
+        clean_sub = (sub_path or "").replace("\\", "/").strip("/")
+        q_lower = (query or "").strip().lower()
+        prefix = f"{clean_sub}/" if clean_sub else ""
+
+        folder_counts: Dict[str, int] = {}
+        files: List[Dict] = []
+
+        for rel, meta in dev["files"].items():
+            if prefix and not rel.startswith(prefix):
+                continue
+            rest = rel[len(prefix):] if prefix else rel
+            if q_lower:
+                # Search recursively inside current subtree
+                if q_lower in meta["name"].lower():
+                    files.append(
+                        {
+                            "name": meta["name"],
+                            "path": rel,
+                            "is_dir": False,
+                            "size": meta["size"],
+                            "mtime": meta["mtime"],
+                            "category": meta["category"],
+                        }
+                    )
+                continue
+
+            if "/" in rest:
+                child_dir = rest.split("/", 1)[0]
+                folder_counts[child_dir] = folder_counts.get(child_dir, 0) + 1
+            else:
+                files.append(
+                    {
+                        "name": meta["name"],
+                        "path": rel,
+                        "is_dir": False,
+                        "size": meta["size"],
+                        "mtime": meta["mtime"],
+                        "category": meta["category"],
+                    }
+                )
+
+        folders = [
+            {
+                "name": fname,
+                "path": f"{clean_sub}/{fname}" if clean_sub else fname,
+                "is_dir": True,
+                "size": 0,
+                "item_count": count,
+                "mtime": 0,
+                "category": "folder",
+            }
+            for fname, count in sorted(folder_counts.items(), key=lambda kv: kv[0].lower())
+        ]
+        files.sort(key=lambda x: x["name"].lower())
+
+        breadcrumbs = [{"name": dev["root_label"], "path": ""}]
+        if clean_sub:
+            acc = []
+            for seg in clean_sub.split("/"):
+                acc.append(seg)
+                breadcrumbs.append({"name": seg, "path": "/".join(acc)})
+
+        parent = "/".join(clean_sub.split("/")[:-1]) if "/" in clean_sub else ""
+        return {
+            "ok": True,
+            "kind": "browser",
+            "phone_id": dev["id"],
+            "device_name": dev["name"],
+            "path": clean_sub,
+            "parent": parent,
+            "breadcrumbs": breadcrumbs,
+            "entries": folders + files,
+            "total_folders": len(folders),
+            "total_files": len(files),
+        }
+
+    def pull_file_from_phone(self, phone_id: str, rel_path: str, mode: str = "download", timeout: float = 45.0) -> Dict:
+        with self._lock:
+            bdev = self._browser_devices.get(phone_id)
+            agent = self._native_agents.get(phone_id)
+
+        if bdev:
+            cmd_id = uuid.uuid4().hex[:12]
+            evt = threading.Event()
+            entry = {
+                "cmd_id": cmd_id,
+                "mode": mode,
+                "rel_path": rel_path,
+                "peer_name": bdev["name"],
+                "peer_ip": bdev["ip"],
+                "event": evt,
+                "result": None,
+            }
+            with self._lock:
+                q = self._cmd_queues.get(phone_id)
+                if not q:
+                    return {"ok": False, "error": "Kênh điều khiển điện thoại đã đóng."}
+                self._pending_cmds[cmd_id] = entry
+            try:
+                q.put_nowait({"cmd_id": cmd_id, "rel_path": rel_path, "mode": mode})
+            except queue.Full:
+                with self._lock:
+                    self._pending_cmds.pop(cmd_id, None)
+                return {"ok": False, "error": "Hàng đợi điện thoại đang bận, thử lại sau giây lát."}
+
+            done = evt.wait(timeout=timeout)
+            with self._lock:
+                self._pending_cmds.pop(cmd_id, None)
+            if not done or not entry["result"]:
+                return {"ok": False, "error": "Điện thoại không phản hồi kịp (hãy giữ màn hình trình duyệt đang mở)."}
+            return entry["result"]
+
+        if agent:
+            return self._pull_from_native_agent(agent, rel_path, mode)
+
+        return {"ok": False, "error": "Không tìm thấy thiết bị điện thoại."}
+
+    def _pull_from_native_agent(self, agent: Dict, rel_path: str, mode: str) -> Dict:
+        qs = urllib.parse.urlencode({"path": rel_path})
+        url = f"http://{agent['ip']}:{agent['port']}/api/fs/file?{qs}"
+        file_name = sanitize_filename(rel_path.replace("\\", "/").split("/")[-1])
+        try:
+            with urllib.request.urlopen(url, timeout=30) as resp:
+                total_len = int(resp.headers.get("Content-Length", "0"))
+                if mode == "preview":
+                    ext = Path(file_name).suffix.lower() or ".bin"
+                    dest = self._preview_dir / f"{uuid.uuid4().hex[:10]}{ext}"
+                    with open(dest, "wb") as fp:
+                        while True:
+                            chunk = resp.read(262144)
+                            if not chunk:
+                                break
+                            fp.write(chunk)
+                    return {"ok": True, "path": str(dest), "name": file_name}
+
+                now_dt = datetime.datetime.now()
+                base = Path(self._config.get("receive_dir")) / "Mobile" / now_dt.strftime("%Y-%m-%d")
+                dest_path, action = resolve_destination_path(base, file_name, self._config.get("duplicate_policy", "rename"))
+                if dest_path is None:
+                    return {"ok": True, "action": "skipped", "saved_path": "", "saved_dir": str(base)}
+
+                tid = uuid.uuid4().hex[:12]
+                started = time.time()
+                self._transfer.register_transfer(
+                    {
+                        "id": tid,
+                        "scope": "mobile",
+                        "direction": "receive",
+                        "peer_name": agent["name"],
+                        "peer_ip": agent["ip"],
+                        "label": dest_path.name,
+                        "file_count": 1,
+                        "total_bytes": total_len,
+                        "transferred_bytes": 0,
+                        "speed_bps": 0,
+                        "progress": 0,
+                        "status": "active",
+                        "saved_path": str(dest_path),
+                        "saved_dir": str(dest_path.parent),
+                        "is_image": classify_extension(file_name) == "image",
+                        "error": "",
+                        "created_at": started,
+                    }
+                )
+                tmp = dest_path.with_name(dest_path.name + ".airlink_part")
+                received = 0
+                with open(tmp, "wb") as fp:
+                    while True:
+                        chunk = resp.read(262144)
+                        if not chunk:
+                            break
+                        fp.write(chunk)
+                        received += len(chunk)
+                os.replace(tmp, dest_path)
+                elapsed = max(0.05, time.time() - started)
+                self._transfer.update_transfer(
+                    tid,
+                    {
+                        "transferred_bytes": received,
+                        "total_bytes": received,
+                        "speed_bps": int(received / elapsed),
+                        "progress": 100,
+                        "status": "completed",
+                    },
+                )
+                return {"ok": True, "action": action, "saved_path": str(dest_path), "saved_dir": str(dest_path.parent), "transfer_id": tid}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}

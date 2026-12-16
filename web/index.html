@@ -1,0 +1,743 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LEHA AirLink v1.0.0</title>
+  <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico?v=1" />
+  <link rel="icon" type="image/png" sizes="512x512" href="/logo.png?v=1" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <!-- Left Navigation Rail -->
+    <aside class="sidebar">
+      <div class="brand-lockup">
+        <svg class="brand-logo" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LEHA AirLink Logo"><defs><linearGradient id="lehaBg_nav" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0f172a"/><stop offset="55%" stop-color="#0f3d4c"/><stop offset="100%" stop-color="#0d9488"/></linearGradient><linearGradient id="lehaAc_nav" x1="34" y1="28" x2="96" y2="96" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5eead4"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect x="4" y="4" width="120" height="120" rx="28" fill="url(#lehaBg_nav)"/><rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/><path d="M36 32C36 28.686 38.686 26 42 26H48C51.314 26 54 28.686 54 32V78H86C89.314 78 92 80.686 92 84V90C92 93.314 89.314 96 86 96H42C38.686 96 36 93.314 36 90V32Z" fill="#ffffff"/><path d="M66 58C72.627 58 78 63.373 78 70" stroke="url(#lehaAc_nav)" stroke-width="7.5" stroke-linecap="round"/><path d="M66 42C81.464 42 94 54.536 94 70" stroke="url(#lehaAc_nav)" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.88"/><circle cx="67" cy="69" r="5.5" fill="#2dd4bf"/></svg>
+        <div class="brand-copy">
+          <div class="brand-name">LEHA AirLink</div>
+          <div class="brand-ver">Phiên bản 1.0.0</div>
+        </div>
+      </div>
+
+      <button id="copyNodeIpBtn" class="node-card" title="Bấm để chép địa chỉ IP LAN">
+        <div class="node-top">
+          <span class="live-dot"></span>
+          <span class="node-label">MÁY CỦA BẠN</span>
+        </div>
+        <div id="sidebarDeviceName" class="node-name">LEHA-Node</div>
+        <div id="sidebarDeviceIp" class="node-ip">127.0.0.1</div>
+      </button>
+
+      <nav class="nav-menu" aria-label="Main navigation">
+        <button class="nav-item active" data-view="lan">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M8 20h8m-4-4v4"/></svg>
+          <span>Truyền tải LAN</span>
+          <span id="navPeerBadge" class="nav-badge hidden">0</span>
+        </button>
+
+        <button class="nav-item" data-view="mobile">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M12 18h.01"/></svg>
+          <span>Cầu nối Di động</span>
+          <span id="navPhoneBadge" class="nav-badge hidden">0</span>
+        </button>
+
+        <button class="nav-item" data-view="phone-fs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><path d="M9 13h6"/></svg>
+          <span>Duyệt tệp ĐT</span>
+          <span id="navPhoneFsBadge" class="nav-badge accent hidden">0</span>
+        </button>
+
+        <button class="nav-item" data-view="tools">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          <span>Tiện ích Pro</span>
+        </button>
+
+        <button class="nav-item" data-view="chat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z"/></svg>
+          <span>Nhắn tin</span>
+        </button>
+
+        <button class="nav-item" data-view="activity">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Tiến trình</span>
+          <span id="navActiveBadge" class="nav-badge accent hidden">0</span>
+        </button>
+
+        <button class="nav-item" data-view="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Thiết lập</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="footer-row">
+          <button id="openFolderQuickBtn" class="ghost-action" title="Mở thư mục nhận tệp">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+            <span>Thư mục lưu</span>
+          </button>
+          <button id="themeBtn" class="icon-square" title="Chuyển chế độ Sáng/Tối">
+            <svg id="sunSvg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+            <svg id="moonSvg" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+        </div>
+        <div class="footer-row">
+          <button id="aboutBtn" class="mini-link">Giới thiệu &amp; Bản quyền</button>
+          <button id="quitBtn" class="mini-link danger">Thoát hẳn</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Primary Content Stage -->
+    <main class="stage">
+      <!-- VIEW 1: LAN TRANSFER HUB -->
+      <section id="view-lan" class="view active">
+        <header class="view-head">
+          <div>
+            <h1>Truyền tải nội bộ LAN</h1>
+            <p>Phát hiện máy tính trong cùng WiFi/LAN và gửi trực tiếp tệp hoặc thư mục ở tốc độ tối đa.</p>
+          </div>
+          <div class="head-actions">
+            <button id="troubleshootBtn" class="btn btn-ghost btn-sm">Không thấy thiết bị?</button>
+            <button id="lanOpenRecvBtn" class="btn btn-outline btn-sm">Mở thư mục nhận</button>
+          </div>
+        </header>
+
+        <div class="bento-lan">
+          <!-- Left: File Drop & Queue Composer -->
+          <div class="panel composer-panel">
+            <div class="panel-head">
+              <span class="kicker">CHUẨN BỊ GỬI</span>
+              <div class="btn-row">
+                <button id="lanPickFilesBtn" class="btn btn-outline btn-sm">+ Chọn tệp</button>
+                <button id="lanPickFolderBtn" class="btn btn-outline btn-sm">+ Chọn thư mục</button>
+              </div>
+            </div>
+
+            <div id="lanDropZone" class="drop-surface" tabindex="0">
+              <div class="drop-badge">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <div class="drop-title">Thả tệp hoặc thư mục vào vùng này</div>
+              <div class="drop-hint">Hoặc copy tệp trong Explorer rồi bấm <strong>Ctrl+V</strong> · Hỗ trợ truyền luồng tệp lớn hàng chục GB</div>
+            </div>
+
+            <div id="lanQueueChips" class="chip-grid"></div>
+
+            <div class="composer-foot">
+              <span id="lanQueueMeta" class="muted">Chưa chọn dữ liệu gửi</span>
+              <div class="btn-row">
+                <button id="lanClearQueueBtn" class="btn btn-ghost btn-sm hidden">Bỏ chọn hết</button>
+                <button id="lanSendBtn" class="btn btn-primary" disabled>Chọn máy đích bên phải</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Live Peer Radar -->
+          <div class="panel radar-panel">
+            <div class="panel-head">
+              <span class="kicker">RADAR THIẾT BỊ</span>
+              <span class="radar-chip"><span class="radar-ping"></span>UDP 53410</span>
+            </div>
+
+            <div id="lanPeerList" class="peer-stack"></div>
+
+            <div class="ip-connect-bar">
+              <input id="manualIpInput" type="text" placeholder="Kết nối thủ công qua IP (vd 192.168.1.20)" />
+              <button id="addManualIpBtn" class="btn btn-outline btn-sm">Kết nối</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compact Recent LAN Activity -->
+        <div class="panel">
+          <div class="panel-head">
+            <span class="kicker">LUỒNG TRUYỀN GẦN ĐÂY (LAN &amp; DI ĐỘNG)</span>
+            <button id="lanClearDoneBtn" class="btn btn-ghost btn-sm">Dọn mục đã xong</button>
+          </div>
+          <div id="lanTransferList" class="transfer-stack"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: MOBILE QR BRIDGE -->
+      <section id="view-mobile" class="view">
+        <header class="view-head">
+          <div>
+            <h1>Cầu nối Di động (QR Bridge)</h1>
+            <p>Trao đổi ảnh, video gốc và tài liệu giữa máy tính với iPhone/Android ngay trên trình duyệt, không cần cài ứng dụng.</p>
+          </div>
+          <div class="head-actions">
+            <label class="switch-inline">
+              <span>Cho ĐT duyệt thư mục PC</span>
+              <span class="switch">
+                <input type="checkbox" id="mobilePcBrowseToggle" checked />
+                <span class="slider"></span>
+              </span>
+            </label>
+            <label class="switch-inline">
+              <span>Cổng di động</span>
+              <span class="switch">
+                <input type="checkbox" id="mobileBridgeToggle" checked />
+                <span class="slider"></span>
+              </span>
+            </label>
+          </div>
+        </header>
+
+        <div class="bento-mobile">
+          <!-- QR Pairing Studio (LAN + 1-Click Internet HTTPS Tunnel) -->
+          <div class="panel qr-studio">
+            <div class="panel-head">
+              <span class="kicker">MÃ GHÉP NỐI NỘI BỘ (WIFI/LAN)</span>
+              <button id="rotateQrBtn" class="btn btn-outline btn-sm">Làm mới mã QR</button>
+            </div>
+
+            <div class="qr-center">
+              <div id="mobileQrBox" class="qr-canvas"></div>
+              <div class="qr-steps">
+                <div class="step-pill"><strong>1.</strong> Điện thoại vào cùng WiFi với máy tính</div>
+                <div class="step-pill"><strong>2.</strong> Quét QR bằng Camera (iOS) hoặc Zalo/Lens</div>
+                <div class="step-pill"><strong>3.</strong> Gửi ảnh/video, duyệt PC &amp; đồng bộ Clipboard</div>
+              </div>
+            </div>
+
+            <div class="url-bar">
+              <input id="mobileUrlInput" type="text" readonly />
+              <button id="copyMobileUrlBtn" class="btn btn-primary btn-sm">Sao chép</button>
+            </div>
+
+            <!-- 1-Click Remote Internet HTTPS Tunnel Box -->
+            <div class="tunnel-box">
+              <div class="row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                <div>
+                  <div class="row-title">🌐 Gửi &amp; Duyệt từ xa qua Internet (4G/5G)</div>
+                  <div id="tunnelStatusText" class="row-sub">Bật để tạo link HTTPS &amp; QR từ xa không cần chung WiFi</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="remoteTunnelToggle" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div id="tunnelActivePanel" class="tunnel-active hidden">
+                <div class="qr-center" style="margin-top:10px;">
+                  <div id="remoteTunnelQrBox" class="qr-canvas" style="width:136px;height:136px;"></div>
+                  <div style="flex:1;display:flex;flex-direction:column;gap:8px;min-width:0;">
+                    <span class="pill-ok" style="align-self:flex-start;">HTTPS Mã hóa đầu cuối</span>
+                    <div class="row-sub">Quét mã QR này bằng điện thoại dùng 4G/5G ở bất kỳ đâu để kết nối thẳng về máy tính.</div>
+                    <div class="url-bar">
+                      <input id="remoteTunnelUrlInput" type="text" readonly />
+                      <button id="copyTunnelUrlBtn" class="btn btn-primary btn-sm">Chép link</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="connected-strip">
+              <span class="kicker">THIẾT BỊ VỪA KẾT NỐI</span>
+              <div id="connectedPhonesBox" class="phone-tags"></div>
+            </div>
+          </div>
+
+          <!-- Staged Downloads for Phone + Storage -->
+          <div class="mobile-right-col">
+            <div class="panel">
+              <div class="panel-head">
+                <span class="kicker">KHO TẢI VỀ CHO ĐIỆN THOẠI</span>
+                <div class="btn-row">
+                  <button id="mobileScreenshotBtn" class="btn btn-soft btn-sm" title="Chụp màn hình PC và để sẵn cho điện thoại tải">📸 Chụp màn hình</button>
+                  <button id="mobilePickFilesBtn" class="btn btn-outline btn-sm">+ Thêm tệp</button>
+                  <button id="mobilePickFolderBtn" class="btn btn-outline btn-sm">+ Thêm thư mục</button>
+                </div>
+              </div>
+
+              <div id="mobileDropZone" class="drop-surface compact" tabindex="0">
+                <div class="drop-title">Thả tệp hoặc bấm Ctrl+V để điện thoại tải xuống</div>
+                <div class="drop-hint">Tệp xuất hiện ngay trong tab "Tải từ máy tính" trên điện thoại</div>
+              </div>
+
+              <div id="mobileStagedChips" class="chip-grid"></div>
+            </div>
+
+            <div class="panel storage-mini">
+              <div class="panel-head">
+                <span class="kicker">ĐƯỜNG DẪN LƯU TỪ ĐIỆN THOẠI</span>
+              </div>
+              <div class="path-row">
+                <span class="path-tag">Tệp chung</span>
+                <input id="mobileRecvFolderInput" type="text" readonly />
+                <button id="openMobileRecvBtn" class="btn btn-outline btn-sm">Mở</button>
+              </div>
+              <div class="path-row">
+                <span class="path-tag">Ảnh &amp; Video</span>
+                <input id="mobileMediaFolderInput" type="text" readonly />
+                <button id="openMobileMediaBtn" class="btn btn-outline btn-sm">Mở</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Received Photos & Files from Phone (Live Thumbnails) -->
+        <div class="panel">
+          <div class="panel-head">
+            <span class="kicker">TỆP &amp; ẢNH VỪA NHẬN TỪ ĐIỆN THOẠI</span>
+            <div class="btn-row">
+              <button id="openMobileRecvTopBtn" class="btn btn-outline btn-sm">Mở thư mục chứa</button>
+              <button id="clearMobileDoneBtn" class="btn btn-ghost btn-sm">Dọn danh sách</button>
+            </div>
+          </div>
+          <div id="mobileReceivedGrid" class="media-grid"></div>
+        </div>
+      </section>
+
+
+      <!-- VIEW 2B: PHONE FILE EXPLORER (PC -> PHONE) -->
+      <section id="view-phone-fs" class="view">
+        <header class="view-head">
+          <div>
+            <h1>Duyệt thư mục &amp; tệp trên Điện thoại</h1>
+            <p>Mở cây thư mục của điện thoại ngay trên máy tính, xem ảnh/video trực tiếp và tải về tệp bất kỳ theo nhu cầu.</p>
+          </div>
+          <div class="head-actions">
+            <button id="phoneFsRefreshBtn" class="btn btn-outline btn-sm">Làm mới</button>
+            <button id="phoneFsOpenRecvBtn" class="btn btn-outline btn-sm">Mở thư mục lưu</button>
+          </div>
+        </header>
+
+        <div class="panel">
+          <div class="explorer-topbar">
+            <div id="phoneFsDeviceBar" class="device-tabs"></div>
+            <div class="agent-connect">
+              <input id="phoneAgentIpInput" type="text" placeholder="IP Android App (cổng 53413)" />
+              <button id="connectPhoneAgentBtn" class="btn btn-outline btn-sm">Kết nối IP</button>
+            </div>
+          </div>
+
+          <div id="phoneFsControls" class="explorer-controls hidden">
+            <div id="phoneFsCrumbs" class="crumbs-bar"></div>
+            <div class="explorer-tools">
+              <input id="phoneFsSearch" type="text" class="input-ctl" placeholder="Tìm tệp trong thư mục đang mở..." />
+              <button id="phoneFsDownloadFolderBtn" class="btn btn-primary btn-sm">Tải tất cả tệp trong mục này</button>
+            </div>
+          </div>
+
+          <div id="phoneFsList" class="explorer-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: UNIFIED MESSAGING (LAN + REMOTE E2EE) -->
+      <section id="view-chat" class="view">
+        <header class="view-head">
+          <div>
+            <h1>Nhắn tin nội bộ &amp; Mã hóa từ xa</h1>
+            <p>Trao đổi nhanh đường dẫn, văn bản trong mạng LAN hoặc qua phòng mã hóa AES-256-GCM.</p>
+          </div>
+          <div class="segmented" role="tablist">
+            <button class="seg-btn active" data-chat-mode="lan">Mạng LAN</button>
+            <button class="seg-btn" data-chat-mode="remote">Từ xa (E2EE)</button>
+          </div>
+        </header>
+
+        <div class="chat-shell">
+          <div class="panel chat-rail">
+            <!-- LAN Mode Sidebar Controls -->
+            <div id="chatRailLan" class="rail-mode">
+              <div class="rail-toggle">
+                <div>
+                  <div class="row-title">Kênh LAN trực tiếp</div>
+                  <div class="row-sub">Không đi qua Internet</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="chatLanToggle" checked /><span class="slider"></span></label>
+              </div>
+              <div id="chatLanList" class="channel-stack"></div>
+            </div>
+
+            <!-- Remote Mode Sidebar Controls -->
+            <div id="chatRailRemote" class="rail-mode hidden">
+              <div class="rail-toggle">
+                <div>
+                  <div class="row-title">Phòng từ xa E2EE</div>
+                  <div id="chatRemoteBadge" class="row-sub">Đang tắt</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="chatRemoteToggle" /><span class="slider"></span></label>
+              </div>
+
+              <div class="relay-box">
+                <label class="mini-field">
+                  <span>Địa chỉ máy chủ Relay</span>
+                  <input id="relayUrlInput" type="text" placeholder="http://ip-server:53420" />
+                </label>
+                <label class="mini-field">
+                  <span>Mã phòng &amp; Khóa AES-256</span>
+                  <input id="relayRoomInput" type="text" placeholder="leha-vault" />
+                </label>
+                <button id="saveRelayBtn" class="btn btn-outline btn-sm full">Lưu kết nối phòng</button>
+              </div>
+
+              <div class="e2ee-note">
+                Nội dung được mã hóa AES-256-GCM tại thiết bị bằng khóa PBKDF2 trước khi gửi đi. Đi kèm <code>relay_server.py</code> để tự dựng máy chủ riêng.
+              </div>
+              <div id="chatRemoteList" class="channel-stack"></div>
+            </div>
+          </div>
+
+          <div class="panel chat-stage">
+            <div class="chat-stage-head">
+              <div>
+                <div id="chatRoomTitle" class="chat-room-title">Phòng chung LAN</div>
+                <div id="chatRoomSub" class="chat-room-sub">Tin nhắn truyền trực tiếp giữa các thiết bị cùng WiFi</div>
+              </div>
+              <span id="chatModeTag" class="pill-teal">LAN Direct</span>
+            </div>
+
+            <div id="chatStream" class="chat-stream"></div>
+
+            <form id="chatForm" class="chat-bar">
+              <input id="chatInput" type="text" placeholder="Nhập nội dung tin nhắn và bấm Enter..." autocomplete="off" />
+              <button type="submit" class="btn btn-primary">Gửi</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+
+      <!-- VIEW 3B: PRO PRODUCTIVITY TOOLS (CLIPBOARD SYNC, SCREENSHOT, REMOTE CONTROL) -->
+      <section id="view-tools" class="view">
+        <header class="view-head">
+          <div>
+            <h1>Tiện ích Pro (Clipboard 2 chiều &amp; Điều khiển)</h1>
+            <p>Đồng bộ văn bản, đường dẫn, mã OTP tức thì giữa Máy tính và Điện thoại; chụp màn hình nhanh &amp; quản lý điều khiển từ xa.</p>
+          </div>
+          <div class="head-actions">
+            <button id="toolsScreenshotBtn" class="btn btn-primary btn-sm">📸 Chụp màn hình gửi ĐT</button>
+          </div>
+        </header>
+
+        <div class="bento-lan">
+          <!-- Left: Two-Way Clipboard Sync -->
+          <div class="panel">
+            <div class="panel-head">
+              <span class="kicker">ĐỒNG BỘ CLIPBOARD 2 CHIỀU (PC ⇄ ĐIỆN THOẠI)</span>
+              <div class="btn-row">
+                <button id="clipCapturePcBtn" class="btn btn-outline btn-sm">Lấy Clipboard PC</button>
+                <button id="clipClearBtn" class="btn btn-ghost btn-sm">Xóa lịch sử</button>
+              </div>
+            </div>
+
+            <div class="opt-row" style="border-top:none;padding-top:0;margin-bottom:10px;">
+              <div>
+                <div class="row-title">Tự động đẩy khi bấm Ctrl+C trên máy tính</div>
+                <div class="row-sub">Mọi đoạn văn bản hoặc link bạn copy trên PC sẽ tự động hiện sang điện thoại</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="cfgClipAutoSync" /><span class="slider"></span></label>
+            </div>
+
+            <form id="clipPushForm" class="ip-connect-bar" style="margin-bottom:12px;">
+              <input id="clipPushInput" type="text" placeholder="Nhập hoặc dán link, văn bản, mã OTP để gửi sang điện thoại..." />
+              <button type="submit" class="btn btn-primary btn-sm">Gửi sang ĐT</button>
+            </form>
+
+            <div id="clipboardHistoryList" class="transfer-stack"></div>
+          </div>
+
+          <!-- Right: Remote Control & Build Packaging Guide -->
+          <div class="mobile-right-col">
+            <div class="panel">
+              <div class="panel-head">
+                <span class="kicker">ĐIỀU KHIỂN MÁY TÍNH TỪ ĐIỆN THOẠI</span>
+              </div>
+              <div class="opt-row" style="border-top:none;padding-top:0;">
+                <div>
+                  <div class="row-title">Cho phép điện thoại điều khiển Media &amp; Khóa màn hình</div>
+                  <div class="row-sub">Bật tab Tiện ích trên điện thoại để Khóa màn hình PC, Tăng/Giảm âm lượng, Phát/Tạm dừng nhạc</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="cfgRemoteControl" checked /><span class="slider"></span></label>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <span class="kicker">ĐÓNG GÓI BẢN CÀI ĐẶT ĐỘC LẬP (.EXE &amp; .APK)</span>
+              </div>
+              <div class="prose" style="font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:8px;">
+                <div>• <strong>Xuất file Windows <code>LEHA_AirLink.exe</code> (1 file duy nhất có icon):</strong> Chạy tệp <code>BUILD_WINDOWS_EXE.bat</code> trong thư mục phần mềm.</div>
+                <div>• <strong>Xuất file Android <code>LEHA_AirLink.apk</code> (Jetpack Compose Material 3):</strong> Mở thư mục <code>android_app/</code> bằng Android Studio hoặc đẩy lên GitHub để tự động build bằng workflow <code>.github/workflows/build-release.yml</code>.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: ALL TRANSFERS & ACTIVITY -->
+      <section id="view-activity" class="view">
+        <header class="view-head">
+          <div>
+            <h1>Tiến trình &amp; Lịch sử truyền tải</h1>
+            <p>Theo dõi tập trung mọi lượt gửi và nhận từ cả máy tính LAN lẫn thiết bị di động.</p>
+          </div>
+          <div class="head-actions">
+            <button id="actOpenRecvBtn" class="btn btn-outline btn-sm">Mở thư mục nhận</button>
+            <button id="actClearAllBtn" class="btn btn-ghost btn-sm">Xóa mục hoàn tất</button>
+          </div>
+        </header>
+
+        <div class="panel">
+          <div id="allTransferList" class="transfer-stack"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: SYSTEM SETTINGS & LIVE DIAGNOSTICS -->
+      <section id="view-settings" class="view">
+        <header class="view-head">
+          <div>
+            <h1>Thiết lập hệ thống</h1>
+            <p>Mọi tùy chỉnh được lưu tự động xuống cấu hình cục bộ ngay khi thay đổi.</p>
+          </div>
+          <span id="saveStatePill" class="pill-teal">✓ Tự động đồng bộ</span>
+        </header>
+
+        <div class="settings-grid">
+          <!-- Identity & System -->
+          <div class="panel">
+            <div class="panel-head"><span class="kicker">ĐỊNH DANH &amp; KHỞI ĐỘNG</span></div>
+            <label class="field-block">
+              <span>Tên hiển thị trên mạng</span>
+              <input id="cfgDeviceName" type="text" class="input-ctl" placeholder="Ví dụ: Workstation LEHA" />
+            </label>
+            <div class="opt-row">
+              <div>
+                <div class="row-title">Khởi động cùng Windows</div>
+                <div class="row-sub">Tự chạy LEHA AirLink khi đăng nhập máy tính</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="cfgStartWindows" /><span class="slider"></span></label>
+            </div>
+            <div class="opt-row">
+              <div>
+                <div class="row-title">Menu chuột phải &amp; Send to (Share) Windows</div>
+                <div id="winShareStatusSub" class="row-sub">Chuột phải tệp/thư mục bất kỳ → Gửi nhanh qua LEHA AirLink</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="cfgWinShareMenu" /><span class="slider"></span></label>
+            </div>
+            <div class="opt-row">
+              <div>
+                <div class="row-title">Chạy nền khi đóng cửa sổ</div>
+                <div class="row-sub">Vẫn nhận tệp trong nền cho đến khi bấm "Thoát hẳn"</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="cfgKeepBg" /><span class="slider"></span></label>
+            </div>
+            <div class="opt-row">
+              <div>
+                <div class="row-title">Âm báo truyền tệp &amp; tin nhắn</div>
+                <div class="row-sub">Phát tín hiệu nhẹ khi nhận tệp xong hoặc có tin mới</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="cfgSound" /><span class="slider"></span></label>
+            </div>
+          </div>
+
+          <!-- Storage & Conflict Policy -->
+          <div class="panel">
+            <div class="panel-head"><span class="kicker">LƯU TRỮ &amp; XỬ LÝ TRÙNG TỆP</span></div>
+            <div class="field-block">
+              <span>Thư mục nhận tệp mặc định</span>
+              <div class="path-row">
+                <input id="cfgReceiveDir" type="text" class="input-ctl" readonly />
+                <button id="cfgBrowseRecvBtn" class="btn btn-outline btn-sm">Đổi</button>
+              </div>
+            </div>
+            <div class="opt-row" style="border-top:none;padding-top:0;margin-bottom:10px;">
+              <div>
+                <div class="row-title">Tách riêng Ảnh/Video di động sang thư mục Ảnh</div>
+                <div class="row-sub">Tắt = lưu tất cả vào cùng Thư mục nhận tệp mặc định cho dễ tìm</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="cfgSeparateMedia" /><span class="slider"></span></label>
+            </div>
+            <div class="field-block">
+              <span>Thư mục đồng bộ Ảnh/Video (khi bật tách riêng)</span>
+              <div class="path-row">
+                <input id="cfgMediaDir" type="text" class="input-ctl" readonly />
+                <button id="cfgBrowseMediaBtn" class="btn btn-outline btn-sm">Đổi</button>
+              </div>
+            </div>
+            <div class="field-block">
+              <span>Khi tệp đã tồn tại ở thư mục đích</span>
+              <div class="policy-row">
+                <label class="policy-opt">
+                  <input type="radio" name="dupPolicy" value="rename" />
+                  <span>Đổi tên mới</span>
+                </label>
+                <label class="policy-opt">
+                  <input type="radio" name="dupPolicy" value="overwrite" />
+                  <span>Ghi đè</span>
+                </label>
+                <label class="policy-opt">
+                  <input type="radio" name="dupPolicy" value="skip" />
+                  <span>Bỏ qua</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Security & Firewall -->
+          <div class="panel">
+            <div class="panel-head"><span class="kicker">BẢO MẬT &amp; TƯỜNG LỬA</span></div>
+            <label class="field-block">
+              <span>Mã PIN ghép đôi (để trống nếu không yêu cầu)</span>
+              <input id="cfgPairPin" type="password" class="input-ctl" placeholder="Nhập mã PIN dùng chung giữa các máy..." />
+            </label>
+            <div class="opt-row">
+              <div>
+                <div class="row-title">Hỏi xác nhận trước khi nhận tệp</div>
+                <div class="row-sub">Hiển thị hộp thoại đồng ý/từ chối khi có máy gửi tới</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="cfgConfirmIncoming" /><span class="slider"></span></label>
+            </div>
+            <div class="opt-row">
+              <div>
+                <div class="row-title">Tự động nhận nếu khớp mã PIN</div>
+                <div class="row-sub">Tiện lợi khi gửi giữa các máy cá nhân đã cài cùng PIN</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="cfgAutoAcceptPin" /><span class="slider"></span></label>
+            </div>
+            <div class="fw-box">
+              <div>
+                <div id="fwStateLabel" class="row-title">Đang kiểm tra tường lửa...</div>
+                <div class="row-sub">Mở các cổng LAN: UDP 53410, TCP 53411, Mobile 53412</div>
+              </div>
+              <button id="openFirewallBtn" class="btn btn-primary btn-sm">Cấp phép Tường lửa</button>
+            </div>
+          </div>
+
+
+          <!-- Two-Way Remote File Explorer Permissions -->
+          <div class="panel">
+            <div class="panel-head">
+              <span class="kicker">DUYỆT THƯ MỤC MÁY TÍNH TỪ ĐIỆN THOẠI</span>
+              <button id="cfgAddSharedRootBtn" class="btn btn-outline btn-sm">+ Thêm thư mục chia sẻ</button>
+            </div>
+            <div class="opt-row" style="border-top:none;padding-top:0;">
+              <div>
+                <div class="row-title">Cho phép điện thoại xem &amp; tải thư mục trên PC</div>
+                <div class="row-sub">Hiện tab "Duyệt PC" trên điện thoại (yêu cầu đúng mã QR đang hoạt động)</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="cfgPcBrowseEnabled" checked /><span class="slider"></span></label>
+            </div>
+            <div class="field-block" style="margin-top:10px;">
+              <span>Phạm vi thư mục điện thoại được phép duyệt</span>
+              <div class="policy-row" style="grid-template-columns:1fr 1fr;">
+                <label class="policy-opt">
+                  <input type="radio" name="pcBrowseScope" value="full" />
+                  <span>Toàn bộ ổ đĩa &amp; Thư mục nhanh</span>
+                </label>
+                <label class="policy-opt">
+                  <input type="radio" name="pcBrowseScope" value="shared_only" />
+                  <span>Chỉ các thư mục chia sẻ bên dưới</span>
+                </label>
+              </div>
+            </div>
+            <div id="pcSharedRootsChips" class="chip-grid"></div>
+          </div>
+
+          <!-- Real-Time Service Diagnostics (Proves real sockets are running) -->
+          <div class="panel">
+            <div class="panel-head">
+              <span class="kicker">TRẠNG THÁI DỊCH VỤ MẠNG THỰC TẾ</span>
+              <button id="refreshDiagBtn" class="btn btn-outline btn-sm">Kiểm tra lại</button>
+            </div>
+            <div id="diagGrid" class="diag-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Incoming File Approval Dialog -->
+  <div id="incomingModal" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="dialog">
+      <div class="dialog-head">
+        <div class="dialog-title">Yêu cầu nhận tệp mới</div>
+      </div>
+      <div class="dialog-body">
+        <p id="incomingMeta" class="dialog-sub"></p>
+        <div id="incomingFiles" class="chip-grid"></div>
+      </div>
+      <div class="dialog-foot">
+        <button id="rejectOfferBtn" class="btn btn-outline">Từ chối</button>
+        <button id="acceptOfferBtn" class="btn btn-primary">Đồng ý nhận</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Troubleshooting Dialog -->
+  <div id="troubleshootModal" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="dialog">
+      <div class="dialog-head">
+        <div class="dialog-title">Khắc phục khi không thấy máy khác</div>
+        <button class="close-x" data-close="troubleshootModal">&times;</button>
+      </div>
+      <div class="dialog-body prose">
+        <ol>
+          <li>Kiểm tra cả hai thiết bị đã kết nối vào <strong>cùng một mạng WiFi/LAN</strong> và đều mở <strong>LEHA AirLink</strong>.</li>
+          <li>Vào mục <strong>Thiết lập → Cấp phép Tường lửa</strong> trên cả hai máy Windows để mở cổng UDP 53410 và TCP 53411.</li>
+          <li>Nếu router bật chế độ cô lập thiết bị (AP Isolation), nhập trực tiếp IP máy đích vào ô <strong>Kết nối thủ công qua IP</strong>.</li>
+        </ol>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn btn-primary" data-close="troubleshootModal">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- About & License Dialog -->
+  <div id="aboutModal" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="dialog">
+      <div class="dialog-head">
+        <div class="dialog-title">Về LEHA AirLink</div>
+        <button class="close-x" data-close="aboutModal">&times;</button>
+      </div>
+      <div class="dialog-body about-box">
+        <div class="about-hero">
+          <svg class="about-logo" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LEHA AirLink Logo"><defs><linearGradient id="lehaBg_about" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0f172a"/><stop offset="55%" stop-color="#0f3d4c"/><stop offset="100%" stop-color="#0d9488"/></linearGradient><linearGradient id="lehaAc_about" x1="34" y1="28" x2="96" y2="96" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5eead4"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect x="4" y="4" width="120" height="120" rx="28" fill="url(#lehaBg_about)"/><rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/><path d="M36 32C36 28.686 38.686 26 42 26H48C51.314 26 54 28.686 54 32V78H86C89.314 78 92 80.686 92 84V90C92 93.314 89.314 96 86 96H42C38.686 96 36 93.314 36 90V32Z" fill="#ffffff"/><path d="M66 58C72.627 58 78 63.373 78 70" stroke="url(#lehaAc_about)" stroke-width="7.5" stroke-linecap="round"/><path d="M66 42C81.464 42 94 54.536 94 70" stroke="url(#lehaAc_about)" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.88"/><circle cx="67" cy="69" r="5.5" fill="#2dd4bf"/></svg>
+          <div>
+            <div class="about-name">LEHA AirLink</div>
+            <div class="muted">Phiên bản 1.0.0 · Phần mềm cá nhân</div>
+          </div>
+        </div>
+        <p>Giải pháp truyền tải dữ liệu nội bộ tốc độ cao, cầu nối QR cho điện thoại không cần cài ứng dụng và hệ thống nhắn tin LAN/E2EE.</p>
+        <div class="license-card">
+          <div><strong>Chủ sở hữu:</strong> LEHA</div>
+          <div><strong>Giấy phép:</strong> MIT License</div>
+          <div><strong>Bản quyền:</strong> Copyright &copy; 2026 LEHA</div>
+          <div><strong>Giao thức:</strong> LEHA-LINK/1.0 (UDP 53410 · TCP 53411 · Mobile 53412)</div>
+        </div>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn btn-primary" data-close="aboutModal">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- File Preview Lightbox (PC viewing Phone Files) -->
+  <div id="filePreviewModal" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="dialog preview-dialog">
+      <div class="dialog-head">
+        <div id="filePreviewTitle" class="dialog-title">Xem nhanh tệp</div>
+        <div class="btn-row">
+          <button id="filePreviewDlBtn" class="btn btn-primary btn-sm">Tải về máy tính</button>
+          <button class="close-x" id="filePreviewCloseBtn">&times;</button>
+        </div>
+      </div>
+      <div id="filePreviewBody" class="preview-stage"></div>
+    </div>
+  </div>
+
+  <input type="file" id="fallbackFileInput" multiple class="hidden" />
+  <input type="file" id="fallbackFolderInput" webkitdirectory directory multiple class="hidden" />
+  <div id="toastStack" class="toast-stack"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
