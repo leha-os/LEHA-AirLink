@@ -2,6 +2,12 @@
 
 All notable changes to **LEHA AirLink** are documented in this file.
 
+## [1.1.1] - 2026-12-16
+
+### Fixed
+- **Edge/Chromium Extension & Auto-Sync Isolation (`leha_airlink/app.py`):** Hardened the standalone desktop app-window launcher with `--disable-extensions`, `--disable-component-extensions-with-background-pages`, `--disable-default-apps`, `--disable-sync`, `--disable-background-networking`, `--disable-component-update`, and `--disable-features=TranslateUI,msImplicitSignIn,msEdgeAccountConsistency,msEdgeFRE,msEdgeSidebarV2,msHubApps,EdgeDiscover,AutofillServerCommunication`.
+- **Sterile Dedicated Runtime Profile:** Migrated the desktop UI shell to a clean isolated profile (`leha_airlink_isolated_ui`) pre-seeded with a `First Run` sentinel and hardened `Default/Preferences` (`signin.allowed=false`, `sync.suppress_start=true`, `browser.has_seen_welcome_page=true`) while purging any cached `Extensions/` artifacts on startup to prevent Edge from opening extension welcome tabs or syncing cloud add-ons.
+
 ## [1.1.0] - 2026-12-16
 
 ### Added

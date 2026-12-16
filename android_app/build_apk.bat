@@ -20,8 +20,8 @@ if exist gradlew.bat (
 )
 
 if exist app\build\outputs\apk\debug\app-debug.apk (
-    copy /Y app\build\outputs\apk\debug\app-debug.apk ..\assets\LEHA_AirLink_v1.1.0.apk >nul
+    copy /Y app\build\outputs\apk\debug\app-debug.apk ..\assets\LEHA_AirLink_v1.1.1.apk >nul
     echo.
-    echo [SUCCESS] APK ready at: assets\LEHA_AirLink_v1.1.0.apk
+    echo [SUCCESS] APK ready at: assets\LEHA_AirLink_v1.1.1.apk
 )
 pause

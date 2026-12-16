@@ -13,7 +13,7 @@ shortcut.TargetPath = "wscript.exe"
 shortcut.Arguments = """" & scriptDir & "\LEHA_AirLink.vbs"""
 shortcut.WorkingDirectory = scriptDir
 shortcut.IconLocation = scriptDir & "\assets\leha_airlink.ico,0"
-shortcut.Description = "LEHA AirLink v1.1.0 - LAN File Transfer & Mobile Bridge"
+shortcut.Description = "LEHA AirLink v1.1.1 - LAN File Transfer & Mobile Bridge"
 shortcut.Save
 
-MsgBox "Desktop shortcut 'LEHA AirLink' has been created.", vbInformation, "LEHA AirLink v1.1.0"
+MsgBox "Desktop shortcut 'LEHA AirLink' has been created.", vbInformation, "LEHA AirLink v1.1.1"

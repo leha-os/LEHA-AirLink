@@ -1,6 +1,6 @@
 # LEHA AirLink
 
-**Version:** `1.1.0` | **License:** MIT (`Copyright (c) 2026 LEHA`)
+**Version:** `1.1.1` | **License:** MIT (`Copyright (c) 2026 LEHA`)
 
 LEHA AirLink is a multi-device local-network synchronization, file transfer, remote desktop, and extended display suite built for Windows desktops and Android phones/tablets.
 
@@ -41,7 +41,7 @@ LEHA AirLink is a multi-device local-network synchronization, file transfer, rem
 4. Optional standalone binary: run `BUILD_WINDOWS_EXE.bat` to produce `dist/LEHA_AirLink.exe`.
 
 ### Android Client (Phone & Tablet)
-- **GitHub Actions CI:** Push the extracted root directly to a repository and run **Build LEHA AirLink v1.1.0 (Windows EXE & Android APK)** under the **Actions** tab to download both `LEHA_AirLink.exe` and `LEHA_AirLink_v1.1.0.apk`.
+- **GitHub Actions CI:** Push the extracted root directly to a repository and run **Build LEHA AirLink v1.1.1 (Windows EXE & Android APK)** under the **Actions** tab to download both `LEHA_AirLink.exe` and `LEHA_AirLink_v1.1.1.apk`.
 - **Local Build:** Open `android_app/` in Android Studio (JDK 17, API 34) or run `android_app/build_apk.bat`.
 
 ---

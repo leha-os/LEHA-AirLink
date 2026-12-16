@@ -1,4 +1,4 @@
-/* LEHA AirLink v1.1.0 Desktop Controller */
+/* LEHA AirLink v1.1.1 Desktop Controller */
 
 (() => {
   "use strict";

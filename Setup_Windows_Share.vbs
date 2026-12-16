@@ -18,7 +18,7 @@ shortcut.TargetPath = "wscript.exe"
 shortcut.Arguments = """" & launchVbs & """"
 shortcut.WorkingDirectory = scriptDir
 shortcut.IconLocation = iconPath & ",0"
-shortcut.Description = "LEHA AirLink v1.1.0 - LAN Transfer & Mobile Bridge"
+shortcut.Description = "LEHA AirLink v1.1.1 - LAN Transfer & Mobile Bridge"
 shortcut.Save
 
 ' 2. Windows SendTo shortcut (supports multi-selecting multiple files -> Right-click -> Send to -> LEHA AirLink)
@@ -42,7 +42,7 @@ shell.RegWrite "HKCU\Software\Classes\Directory\shell\LEHAAirLink\MUIVerb", "Gá»
 shell.RegWrite "HKCU\Software\Classes\Directory\shell\LEHAAirLink\Icon", iconPath, "REG_SZ"
 shell.RegWrite "HKCU\Software\Classes\Directory\shell\LEHAAirLink\command\", regCmd, "REG_SZ"
 
-MsgBox "LEHA AirLink v1.1.0 integration installed:" & vbCrLf & _
+MsgBox "LEHA AirLink v1.1.1 integration installed:" & vbCrLf & _
        "- Desktop shortcut with LEHA icon" & vbCrLf & _
        "- Right-click menu: Gui nhanh qua LEHA AirLink" & vbCrLf & _
-       "- Send to (Gui toi) -> LEHA AirLink", vbInformation, "LEHA AirLink v1.1.0"
+       "- Send to (Gui toi) -> LEHA AirLink", vbInformation, "LEHA AirLink v1.1.1"

@@ -1,5 +1,6 @@
 """Desktop application runtime coordinator, native Win32 icon binding, and window launcher."""
 
+import json
 import os
 import shutil
 import signal
@@ -316,6 +317,93 @@ def _resolve_app_runtime() -> Optional[str]:
     return None
 
 
+def _prepare_isolated_runtime_profile() -> Path:
+    """Create and harden a dedicated browser profile with sign-in, sync, and extensions disabled."""
+    profile_dir = Path(tempfile.gettempdir()) / "leha_airlink_isolated_ui"
+    default_dir = profile_dir / "Default"
+    default_dir.mkdir(parents=True, exist_ok=True)
+
+    # Sentinel file prevents Edge/Chrome First Run Experience (FRE) wizards and welcome tabs
+    first_run = profile_dir / "First Run"
+    if not first_run.exists():
+        try:
+            first_run.write_text("", encoding="utf-8")
+        except OSError:
+            pass
+
+    # Purge any cached extension directory inside the isolated app shell profile
+    ext_dir = default_dir / "Extensions"
+    if ext_dir.exists():
+        shutil.rmtree(ext_dir, ignore_errors=True)
+
+    # Seed sterile Preferences to suppress implicit account sign-in, sync, and welcome pages
+    prefs_path = default_dir / "Preferences"
+    prefs: dict = {}
+    if prefs_path.is_file():
+        try:
+            prefs = json.loads(prefs_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            prefs = {}
+
+    prefs.setdefault("browser", {})
+    prefs["browser"]["has_seen_welcome_page"] = True
+    prefs["browser"]["check_default_browser"] = False
+
+    prefs.setdefault("signin", {})
+    prefs["signin"]["allowed"] = False
+    prefs["signin"]["allowed_on_next_startup"] = False
+
+    prefs.setdefault("sync", {})
+    prefs["sync"]["suppress_start"] = True
+
+    prefs.setdefault("extensions", {})
+    prefs["extensions"]["ui"] = {"developer_mode": False}
+    prefs["first_run_tabs"] = []
+
+    try:
+        tmp_prefs = prefs_path.with_suffix(".tmp")
+        tmp_prefs.write_text(json.dumps(prefs, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp_prefs, prefs_path)
+    except OSError:
+        pass
+
+    return profile_dir
+
+
+def _build_chromium_app_cmd(runtime: str, url: str, profile_dir: Path) -> List[str]:
+    """Construct hardened Chromium/Edge CLI arguments for an isolated, extension-free app window."""
+    disabled_features = ",".join(
+        [
+            "TranslateUI",
+            "msImplicitSignIn",
+            "msEdgeAccountConsistency",
+            "msEdgeFRE",
+            "msEdgeSidebarV2",
+            "msHubApps",
+            "EdgeDiscover",
+            "AutofillServerCommunication",
+        ]
+    )
+    return [
+        runtime,
+        f"--app={url}",
+        "--window-size=1280,820",
+        f"--user-data-dir={profile_dir}",
+        "--disable-extensions",
+        "--disable-component-extensions-with-background-pages",
+        "--disable-default-apps",
+        "--disable-sync",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-domain-reliability",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--no-service-autorun",
+        "--password-store=basic",
+        f"--disable-features={disabled_features}",
+    ]
+
+
 class LehaAirLinkApp:
     """Manages lifecycle of all network daemons and desktop presentation window."""
 
@@ -517,17 +605,8 @@ class LehaAirLinkApp:
 
         runtime = _resolve_app_runtime()
         if runtime:
-            profile_dir = Path(tempfile.gettempdir()) / "leha_airlink_v1_app_profile"
-            profile_dir.mkdir(parents=True, exist_ok=True)
-            cmd = [
-                runtime,
-                f"--app={url}",
-                "--window-size=1280,820",
-                f"--user-data-dir={profile_dir}",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-features=TranslateUI",
-            ]
+            profile_dir = _prepare_isolated_runtime_profile()
+            cmd = _build_chromium_app_cmd(runtime, url, profile_dir)
             try:
                 self._ui_proc = subprocess.Popen(cmd)
                 relaunch_cmd = (

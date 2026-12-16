@@ -1,7 +1,7 @@
 """LEHA AirLink - High-speed local network transfer, two-way mobile file explorer, and messaging suite."""
 
 __app_name__ = "LEHA AirLink"
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 __author__ = "LEHA"
 __license__ = "MIT"
 __copyright__ = "Copyright (c) 2026 LEHA"
