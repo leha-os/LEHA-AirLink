@@ -1,11 +1,13 @@
-name: Build LEHA AirLink v1.1.0 (Windows EXE & Android APK)
+name: Build LEHA AirLink (Windows EXE & Android APK)
 
 on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
+    tags: [ "v*" ]
+
+permissions:
+  contents: write
 
 jobs:
   build-windows-exe:
@@ -35,7 +37,7 @@ jobs:
       - name: Upload Windows EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LEHA_AirLink_v1.1.0_Windows_EXE
+          name: LEHA_AirLink_Windows_EXE
           path: dist/LEHA_AirLink.exe
           if-no-files-found: error
 
@@ -64,16 +66,36 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Compile Android Debug APK
+      - name: Compile Android APK
         working-directory: android_app
         run: gradle assembleDebug --stacktrace --no-daemon
 
-      - name: Rename APK artifact
-        run: cp android_app/app/build/outputs/apk/debug/app-debug.apk android_app/LEHA_AirLink_v1.1.0.apk
+      - name: Rename APK
+        run: cp android_app/app/build/outputs/apk/debug/app-debug.apk android_app/LEHA_AirLink.apk
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LEHA_AirLink_v1.1.0_Android_APK
-          path: android_app/LEHA_AirLink_v1.1.0.apk
+          name: LEHA_AirLink_Android_APK
+          path: android_app/LEHA_AirLink.apk
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ build-windows-exe, build-android-apk ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: LEHA AirLink ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release-files/LEHA_AirLink.exe
+            release-files/LEHA_AirLink.apk
