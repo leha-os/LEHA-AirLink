@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 echo ============================================================
-echo   LEHA AirLink v1.0.0 - Standalone Windows .EXE Builder
+echo   LEHA AirLink v1.1.0 - Standalone Windows Executable Builder
 echo ============================================================
 echo.
 
@@ -15,7 +15,7 @@ if %errorlevel%==0 (
 
 %PYCMD% -m pip install --upgrade pyinstaller pillow
 if %errorlevel% neq 0 (
-    echo [ERROR] Failed to install PyInstaller. Ensure Python 3.9+ and Internet are available.
+    echo [ERROR] Failed to install PyInstaller. Verify Python 3.9+ and network access.
     pause
     exit /b 1
 )
@@ -23,16 +23,16 @@ if %errorlevel% neq 0 (
 %PYCMD% -m PyInstaller --noconfirm --clean --onefile --noconsole ^
   --name "LEHA_AirLink" ^
   --icon "assets\leha_airlink.ico" ^
+  --collect-submodules leha_airlink ^
   --add-data "web;web" ^
   --add-data "assets;assets" ^
   main.py
 
 if %errorlevel%==0 (
     echo.
-    echo [SUCCESS] Standalone executable generated at:
-    echo   dist\LEHA_AirLink.exe
+    echo [SUCCESS] Build output: dist\LEHA_AirLink.exe
 ) else (
     echo.
-    echo [ERROR] Build failed.
+    echo [ERROR] PyInstaller build failed.
 )
 pause

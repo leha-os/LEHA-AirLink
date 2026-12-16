@@ -1,25 +1,48 @@
-# LEHA AirLink v1.0.0
+# LEHA AirLink
 
-A multi-device connection and sync system (Windows laptop, Android phone, Android tablet) running side by side on the same local network or remotely through an HTTPS tunnel.
+**Version:** `1.1.0` | **License:** MIT (`Copyright (c) 2026 LEHA`)
 
-- **Author:** `LEHA`
-- **Version:** `1.0.0`
-- **License:** `MIT License` (`Copyright (c) 2026 LEHA`)
+LEHA AirLink is a multi-device local-network synchronization, file transfer, remote desktop, and extended display suite built for Windows desktops and Android phones/tablets.
 
-## Key Features
+---
 
-- **Multi-device mesh sync (3+ devices at once):** Automatically syncs the device list (PC, phone, tablet), two-way clipboard, and direct file transfer between every device.
-- **Offline file delivery (Store-and-Forward):** Send files straight to a device that is powered off or offline; as soon as the target device comes back, the files download automatically into the gallery/receive folder with a system notification.
-- **Remote PC and full Android control:**
-  - Low-latency MJPEG stream with the real mouse cursor (Win32 BitBlt), 4 quality levels (`Ultra Smooth`, `Balanced`, `HD Sharp`, `Ultra Sharp`), multi-monitor, 400% zoom, direct touch/virtual mouse/drag select, Vietnamese keyboard, in-session chat and file sending.
-  - Direct control between phone and tablet over WiFi (`MediaProjection` + `AccessibilityService`) and 60fps mirroring on PC (`scrcpy`/`ADB`).
-- **Extend Screen:** Dedicated landscape full-screen mode for tablets (Tab S9/Z Fold) combined with Windows display mode switching (`Extend`/`Clone`) and a Virtual Display Driver installer (`Install_Virtual_Display.bat`).
-- **Wake-on-LAN (WOL):** Saves the PC MAC address to power it on remotely from a tablet or phone.
+## Core Capabilities
 
-## Deployment
+- **3+ Device Mesh Synchronization:** Simultaneous discovery and stateful synchronization across Windows PCs, Android smartphones, and tablets (`UDP 53410`, `TCP 53411`, `HTTP 53412/53413`).
+- **High-Throughput Streaming Transfers:** 1 MB TCP streaming frames with `TCP_NODELAY` and 4 MB socket buffers on desktop; 512 KB buffers with 3x concurrent pipelines on Android, auto-saving incoming media directly into the system Gallery via `MediaStore`.
+- **Store-and-Forward Offline Delivery:** Queue files to offline peers from either desktop or Android; pending payloads are automatically delivered and surfaced via native notifications the moment the target comes online.
+- **Low-Latency Remote Desktop & Cross-Device Control:**
+  - Win32 GDI `BitBlt` capture with native hardware cursor compositing over persistent MJPEG streaming (`fast`, `balanced`, `hd`, `ultra` presets), multi-monitor switching, 400% pinch-zoom, direct touch/trackpad/drag modes, Unicode keyboard injection, in-session chat, and optional UAC Administrator elevation (`LEHA_AirLink_Admin.vbs`).
+  - Zero-cable Android-to-Android and PC-to-Android screen casting via `MediaProjection` + `AccessibilityService`, plus 60fps `scrcpy`/`ADB` USB & Wireless Debugging control.
+- **Extended Second Display:** Dedicated borderless landscape secondary monitor mode (`ExtendScreenActivity`) for tablets and foldables, paired with Windows `DisplaySwitch` topology controls and Virtual Display Driver setup helper (`Install_Virtual_Display.bat`).
+- **Wake-on-LAN & Remote HTTPS Tunnel:** Automatic MAC capture with 102-byte IEEE 802.3 Magic Packet broadcasting (UDP ports `7`/`9`) and 1-click encrypted HTTPS tunneling for cross-network access.
 
-- **Windows:** Run `Setup_Windows_Share.vbs`, then open `LEHA AirLink` (or `LEHA_AirLink_Admin.vbs` when controlling windows that run as Administrator). Build the `.exe` with `BUILD_WINDOWS_EXE.bat`.
-- **Android (Phone & Tablet):** Open `android_app/` in Android Studio or run `.github/workflows/build-release.yml` to produce `LEHA_AirLink_v1.0.0.apk`.
+---
+
+## Architecture & Network Ports
+
+| Service | Protocol/Port | Purpose |
+| :--- | :--- | :--- |
+| LAN Discovery & Mesh Beacons | `UDP 53410` | Peer presence, MAC exchange, LAN group chat |
+| PC-to-PC Stream Engine | `TCP 53411` | Chunked file/folder transfer, direct chat, offline delivery |
+| Mobile Bridge & Remote Stream | `TCP 53412` | QR portal, MJPEG desktop stream, PC explorer, offline inbox |
+| Android Storage & Cast Agent | `TCP 53413` | 2-way Android storage server, direct P2P cast/input |
+| Desktop UI Loopback Server | `TCP 53419` | Local web UI & SSE event bus (`127.0.0.1`) |
+| Optional E2EE Relay Server | `TCP 53420` | Self-hosted AES-256-GCM relay (`relay_server.py`) |
+
+---
+
+## Quick Start
+
+### Windows Desktop
+1. Extract the archive directly into your target directory (flat 1-layer structure).
+2. Run `Setup_Windows_Share.vbs` to register the Desktop shortcut, Explorer context menu, and Windows `SendTo` entry.
+3. Launch `LEHA_AirLink.vbs` (or `LEHA_AirLink_Admin.vbs` for elevated Remote PC control over UAC/Admin windows).
+4. Optional standalone binary: run `BUILD_WINDOWS_EXE.bat` to produce `dist/LEHA_AirLink.exe`.
+
+### Android Client (Phone & Tablet)
+- **GitHub Actions CI:** Push the extracted root directly to a repository and run **Build LEHA AirLink v1.1.0 (Windows EXE & Android APK)** under the **Actions** tab to download both `LEHA_AirLink.exe` and `LEHA_AirLink_v1.1.0.apk`.
+- **Local Build:** Open `android_app/` in Android Studio (JDK 17, API 34) or run `android_app/build_apk.bat`.
 
 ---
 

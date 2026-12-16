@@ -66,28 +66,31 @@ object AndroidScreenCaster {
         var lastEncodeMs = 0L
 
         reader.setOnImageAvailableListener({ r ->
-            val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-            try {
-                val now = System.currentTimeMillis()
-                if (now - lastEncodeMs < 55L) return@setOnImageAvailableListener
-                lastEncodeMs = now
-                val plane = img.planes[0]
-                val buf = plane.buffer
-                val pixelStride = plane.pixelStride
-                val rowStride = plane.rowStride
-                val rowPadding = rowStride - pixelStride * w
-                val paddedW = w + rowPadding / pixelStride
-                val fullBmp = Bitmap.createBitmap(paddedW, h, Bitmap.Config.ARGB_8888)
-                fullBmp.copyPixelsFromBuffer(buf)
-                val cropped = if (paddedW != w) Bitmap.createBitmap(fullBmp, 0, 0, w, h) else fullBmp
-                val out = ByteArrayOutputStream(64 * 1024)
-                cropped.compress(Bitmap.CompressFormat.JPEG, 60, out)
-                latestFrame.set(out.toByteArray())
-                if (cropped !== fullBmp) cropped.recycle()
-                fullBmp.recycle()
-            } catch (_: Exception) {
-            } finally {
-                img.close()
+            val img = r.acquireLatestImage()
+            if (img != null) {
+                try {
+                    val now = System.currentTimeMillis()
+                    if (now - lastEncodeMs >= 55L) {
+                        lastEncodeMs = now
+                        val plane = img.planes[0]
+                        val buf = plane.buffer
+                        val pixelStride = plane.pixelStride
+                        val rowStride = plane.rowStride
+                        val rowPadding = rowStride - pixelStride * w
+                        val paddedW = w + rowPadding / pixelStride
+                        val fullBmp = Bitmap.createBitmap(paddedW, h, Bitmap.Config.ARGB_8888)
+                        fullBmp.copyPixelsFromBuffer(buf)
+                        val cropped = if (paddedW != w) Bitmap.createBitmap(fullBmp, 0, 0, w, h) else fullBmp
+                        val out = ByteArrayOutputStream(64 * 1024)
+                        cropped.compress(Bitmap.CompressFormat.JPEG, 60, out)
+                        latestFrame.set(out.toByteArray())
+                        if (cropped !== fullBmp) cropped.recycle()
+                        fullBmp.recycle()
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    img.close()
+                }
             }
         }, handler)
 

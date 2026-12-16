@@ -128,7 +128,7 @@ def run_relay(host: str, port: int) -> None:
                 self.end_headers()
                 self.wfile.write(blob)
                 return
-            self._send_json(200, {"service": "LEHA AirLink Relay", "version": "1.0.0", "status": "ok"})
+            self._send_json(200, {"service": "LEHA AirLink Relay", "version": "1.1.0", "status": "ok"})
 
         def do_POST(self) -> None:
             parsed = urllib.parse.urlparse(self.path)

@@ -82,14 +82,16 @@ fun PeerAndroidRemoteDialog(
                     .pointerInput(peer, liveBmp) {
                         detectTapGestures(
                             onTap = { pos ->
-                                val bmp = liveBmp ?: return@detectTapGestures
-                                val (nx, ny) = mapOffset(pos, bmp) ?: return@detectTapGestures
-                                scope.launch {
-                                    LanBridgeClient.sendDirectAndroidInput(
-                                        peer.ip,
-                                        peer.agentPort,
-                                        JSONObject().put("kind", "tap").put("nx", nx).put("ny", ny)
-                                    )
+                                val bmp = liveBmp
+                                val mapped = if (bmp != null) mapOffset(pos, bmp) else null
+                                if (mapped != null) {
+                                    scope.launch {
+                                        LanBridgeClient.sendDirectAndroidInput(
+                                            peer.ip,
+                                            peer.agentPort,
+                                            JSONObject().put("kind", "tap").put("nx", mapped.first.toDouble()).put("ny", mapped.second.toDouble())
+                                        )
+                                    }
                                 }
                             }
                         )
@@ -99,26 +101,28 @@ fun PeerAndroidRemoteDialog(
                             onDragStart = { dragStart = it },
                             onDragEnd = { dragStart = null },
                             onDrag = { change, _ ->
-                                val start = dragStart ?: return@detectDragGestures
-                                val bmp = liveBmp ?: return@detectDragGestures
-                                val dx = change.position.x - start.x
-                                val dy = change.position.y - start.y
-                                if (dx * dx + dy * dy > 1600f) {
-                                    val p1 = mapOffset(start, bmp)
-                                    val p2 = mapOffset(change.position, bmp)
-                                    dragStart = null
-                                    if (p1 != null && p2 != null) {
-                                        scope.launch {
-                                            LanBridgeClient.sendDirectAndroidInput(
-                                                peer.ip,
-                                                peer.agentPort,
-                                                JSONObject()
-                                                    .put("kind", "swipe")
-                                                    .put("nx1", p1.first)
-                                                    .put("ny1", p1.second)
-                                                    .put("nx2", p2.first)
-                                                    .put("ny2", p2.second)
-                                            )
+                                val start = dragStart
+                                val bmp = liveBmp
+                                if (start != null && bmp != null) {
+                                    val dx = change.position.x - start.x
+                                    val dy = change.position.y - start.y
+                                    if (dx * dx + dy * dy > 1600f) {
+                                        val p1 = mapOffset(start, bmp)
+                                        val p2 = mapOffset(change.position, bmp)
+                                        dragStart = null
+                                        if (p1 != null && p2 != null) {
+                                            scope.launch {
+                                                LanBridgeClient.sendDirectAndroidInput(
+                                                    peer.ip,
+                                                    peer.agentPort,
+                                                    JSONObject()
+                                                        .put("kind", "swipe")
+                                                        .put("nx1", p1.first.toDouble())
+                                                        .put("ny1", p1.second.toDouble())
+                                                        .put("nx2", p2.first.toDouble())
+                                                        .put("ny2", p2.second.toDouble())
+                                                )
+                                            }
                                         }
                                     }
                                 }

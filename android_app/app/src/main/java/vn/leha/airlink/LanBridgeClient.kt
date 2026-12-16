@@ -281,7 +281,7 @@ object LanBridgeClient {
             val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000
                 readTimeout = 90000
-                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.0.0")
+                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.1.0")
             }
             val totalLen = conn.contentLengthLong
             val ext = fileName.substringAfterLast('.', "").lowercase()
@@ -583,7 +583,7 @@ object LanBridgeClient {
                 doOutput = true
                 connectTimeout = 8000
                 readTimeout = 90000
-                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.0.0")
+                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.1.0")
                 setRequestProperty("Content-Type", "application/octet-stream")
                 if (totalSize >= 0) setFixedLengthStreamingMode(totalSize) else setChunkedStreamingMode(IO_BUFFER)
             }
@@ -666,7 +666,7 @@ object LanBridgeClient {
                 connectTimeout = 5000
                 readTimeout = 10000
                 useCaches = false
-                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.0.0")
+                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.1.0")
             }
             if (conn.responseCode !in 200..299) return@withContext
             val inp = BufferedInputStream(conn.inputStream, 256 * 1024)

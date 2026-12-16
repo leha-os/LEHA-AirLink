@@ -1346,7 +1346,7 @@ fun LehaAirLinkAppRoot() {
                                                         scope.launch {
                                                             LanBridgeClient.sendRemoteInput(
                                                                 bridgeUrl,
-                                                                JSONObject().put("kind", "mouse_tap_abs").put("nx", nx).put("ny", ny).put("button", "left")
+                                                                JSONObject().put("kind", "mouse_tap_abs").put("nx", nx.toDouble()).put("ny", ny.toDouble()).put("button", "left")
                                                             )
                                                         }
                                                     },
@@ -1356,7 +1356,7 @@ fun LehaAirLinkAppRoot() {
                                                         scope.launch {
                                                             LanBridgeClient.sendRemoteInput(
                                                                 bridgeUrl,
-                                                                JSONObject().put("kind", "mouse_tap_abs").put("nx", nx).put("ny", ny).put("button", "double")
+                                                                JSONObject().put("kind", "mouse_tap_abs").put("nx", nx.toDouble()).put("ny", ny.toDouble()).put("button", "double")
                                                             )
                                                         }
                                                     }
@@ -1714,10 +1714,12 @@ fun LehaAirLinkAppRoot() {
 
                 /* ==================== TAB 4: PHONE STORAGE ==================== */
                 3 -> {
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        item {
                         LehaCard {
                             SectionHeader("Bộ nhớ điện thoại hai chiều")
                             Spacer(Modifier.height(10.dp))
@@ -1755,6 +1757,8 @@ fun LehaAirLinkAppRoot() {
                             }
                         }
 
+                        }
+                        item {
                         LehaCard {
                             SectionHeader("Chia sẻ màn hình thiết bị này (cho PC/Tab/Fold điều khiển)")
                             Spacer(Modifier.height(8.dp))
@@ -1795,6 +1799,8 @@ fun LehaAirLinkAppRoot() {
                             }
                         }
 
+                        }
+                        item {
                         LehaCard {
                             SectionHeader("Kết nối máy tính")
                             Spacer(Modifier.height(10.dp))
@@ -1807,6 +1813,7 @@ fun LehaAirLinkAppRoot() {
                                     showConnectModal = true
                                 }
                             }
+                        }
                         }
                     }
                 }

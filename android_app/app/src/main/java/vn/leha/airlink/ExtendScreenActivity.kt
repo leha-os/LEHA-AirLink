@@ -130,33 +130,39 @@ private fun ExtendScreenSurface(
             .pointerInput(monitorId, liveBmp) {
                 detectTapGestures(
                     onTap = { pos ->
-                        val bmp = liveBmp ?: return@detectTapGestures
-                        val (nx, ny) = mapOffset(pos, bmp) ?: return@detectTapGestures
-                        scope.launch {
-                            LanBridgeClient.sendRemoteInput(
-                                bridgeUrl,
-                                JSONObject().put("kind", "mouse_tap_abs").put("nx", nx).put("ny", ny).put("button", "left").put("monitor", monitorId)
-                            )
+                        val bmp = liveBmp
+                        val mapped = if (bmp != null) mapOffset(pos, bmp) else null
+                        if (mapped != null) {
+                            scope.launch {
+                                LanBridgeClient.sendRemoteInput(
+                                    bridgeUrl,
+                                    JSONObject().put("kind", "mouse_tap_abs").put("nx", mapped.first.toDouble()).put("ny", mapped.second.toDouble()).put("button", "left").put("monitor", monitorId)
+                                )
+                            }
                         }
                     },
                     onDoubleTap = { pos ->
-                        val bmp = liveBmp ?: return@detectTapGestures
-                        val (nx, ny) = mapOffset(pos, bmp) ?: return@detectTapGestures
-                        scope.launch {
-                            LanBridgeClient.sendRemoteInput(
-                                bridgeUrl,
-                                JSONObject().put("kind", "mouse_tap_abs").put("nx", nx).put("ny", ny).put("button", "double").put("monitor", monitorId)
-                            )
+                        val bmp = liveBmp
+                        val mapped = if (bmp != null) mapOffset(pos, bmp) else null
+                        if (mapped != null) {
+                            scope.launch {
+                                LanBridgeClient.sendRemoteInput(
+                                    bridgeUrl,
+                                    JSONObject().put("kind", "mouse_tap_abs").put("nx", mapped.first.toDouble()).put("ny", mapped.second.toDouble()).put("button", "double").put("monitor", monitorId)
+                                )
+                            }
                         }
                     },
                     onLongPress = { pos ->
-                        val bmp = liveBmp ?: return@detectTapGestures
-                        val (nx, ny) = mapOffset(pos, bmp) ?: return@detectTapGestures
-                        scope.launch {
-                            LanBridgeClient.sendRemoteInput(
-                                bridgeUrl,
-                                JSONObject().put("kind", "mouse_tap_abs").put("nx", nx).put("ny", ny).put("button", "right").put("monitor", monitorId)
-                            )
+                        val bmp = liveBmp
+                        val mapped = if (bmp != null) mapOffset(pos, bmp) else null
+                        if (mapped != null) {
+                            scope.launch {
+                                LanBridgeClient.sendRemoteInput(
+                                    bridgeUrl,
+                                    JSONObject().put("kind", "mouse_tap_abs").put("nx", mapped.first.toDouble()).put("ny", mapped.second.toDouble()).put("button", "right").put("monitor", monitorId)
+                                )
+                            }
                         }
                     }
                 )
@@ -164,13 +170,15 @@ private fun ExtendScreenSurface(
             .pointerInput(monitorId, liveBmp) {
                 detectDragGestures(
                     onDragStart = { start ->
-                        val bmp = liveBmp ?: return@detectDragGestures
-                        val (nx, ny) = mapOffset(start, bmp) ?: return@detectDragGestures
-                        scope.launch {
-                            LanBridgeClient.sendRemoteInput(
-                                bridgeUrl,
-                                JSONObject().put("kind", "mouse_down_abs").put("nx", nx).put("ny", ny).put("monitor", monitorId)
-                            )
+                        val bmp = liveBmp
+                        val mapped = if (bmp != null) mapOffset(start, bmp) else null
+                        if (mapped != null) {
+                            scope.launch {
+                                LanBridgeClient.sendRemoteInput(
+                                    bridgeUrl,
+                                    JSONObject().put("kind", "mouse_down_abs").put("nx", mapped.first.toDouble()).put("ny", mapped.second.toDouble()).put("monitor", monitorId)
+                                )
+                            }
                         }
                     },
                     onDragEnd = {
@@ -180,13 +188,15 @@ private fun ExtendScreenSurface(
                     },
                     onDrag = { change, _ ->
                         change.consume()
-                        val bmp = liveBmp ?: return@detectDragGestures
-                        val (nx, ny) = mapOffset(change.position, bmp) ?: return@detectDragGestures
-                        scope.launch {
-                            LanBridgeClient.sendRemoteInput(
-                                bridgeUrl,
-                                JSONObject().put("kind", "mouse_move_abs").put("nx", nx).put("ny", ny).put("monitor", monitorId)
-                            )
+                        val bmp = liveBmp
+                        val mapped = if (bmp != null) mapOffset(change.position, bmp) else null
+                        if (mapped != null) {
+                            scope.launch {
+                                LanBridgeClient.sendRemoteInput(
+                                    bridgeUrl,
+                                    JSONObject().put("kind", "mouse_move_abs").put("nx", mapped.first.toDouble()).put("ny", mapped.second.toDouble()).put("monitor", monitorId)
+                                )
+                            }
                         }
                     }
                 )

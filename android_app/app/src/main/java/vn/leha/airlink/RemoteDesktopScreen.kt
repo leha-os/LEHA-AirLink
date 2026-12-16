@@ -196,13 +196,15 @@ fun RemoteDesktopFullscreenDialog(
                         if (inputMode == "drag") {
                             detectDragGestures(
                                 onDragStart = { startPos ->
-                                    val bmp = liveBitmap ?: return@detectDragGestures
-                                    val (nx, ny) = mapTapToNormalized(startPos, bmp) ?: return@detectDragGestures
-                                    scope.launch {
-                                        LanBridgeClient.sendRemoteInput(
-                                            bridgeUrl,
-                                            JSONObject().put("kind", "mouse_down_abs").put("nx", nx).put("ny", ny).put("monitor", monitorId)
-                                        )
+                                    val bmp = liveBitmap
+                                    val mapped = if (bmp != null) mapTapToNormalized(startPos, bmp) else null
+                                    if (mapped != null) {
+                                        scope.launch {
+                                            LanBridgeClient.sendRemoteInput(
+                                                bridgeUrl,
+                                                JSONObject().put("kind", "mouse_down_abs").put("nx", mapped.first.toDouble()).put("ny", mapped.second.toDouble()).put("monitor", monitorId)
+                                            )
+                                        }
                                     }
                                 },
                                 onDragEnd = {
@@ -212,13 +214,15 @@ fun RemoteDesktopFullscreenDialog(
                                 },
                                 onDrag = { change, _ ->
                                     change.consume()
-                                    val bmp = liveBitmap ?: return@detectDragGestures
-                                    val (nx, ny) = mapTapToNormalized(change.position, bmp) ?: return@detectDragGestures
-                                    scope.launch {
-                                        LanBridgeClient.sendRemoteInput(
-                                            bridgeUrl,
-                                            JSONObject().put("kind", "mouse_move_abs").put("nx", nx).put("ny", ny).put("monitor", monitorId)
-                                        )
+                                    val bmp = liveBitmap
+                                    val mapped = if (bmp != null) mapTapToNormalized(change.position, bmp) else null
+                                    if (mapped != null) {
+                                        scope.launch {
+                                            LanBridgeClient.sendRemoteInput(
+                                                bridgeUrl,
+                                                JSONObject().put("kind", "mouse_move_abs").put("nx", mapped.first.toDouble()).put("ny", mapped.second.toDouble()).put("monitor", monitorId)
+                                            )
+                                        }
                                     }
                                 }
                             )
@@ -228,13 +232,15 @@ fun RemoteDesktopFullscreenDialog(
                                     if (inputMode == "mouse") {
                                         scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "left_click")) }
                                     } else {
-                                        val bmp = liveBitmap ?: return@detectTapGestures
-                                        val (nx, ny) = mapTapToNormalized(pos, bmp) ?: return@detectTapGestures
-                                        scope.launch {
-                                            LanBridgeClient.sendRemoteInput(
-                                                bridgeUrl,
-                                                JSONObject().put("kind", "mouse_tap_abs").put("nx", nx).put("ny", ny).put("button", "left").put("monitor", monitorId)
-                                            )
+                                        val bmp = liveBitmap
+                                        val mapped = if (bmp != null) mapTapToNormalized(pos, bmp) else null
+                                        if (mapped != null) {
+                                            scope.launch {
+                                                LanBridgeClient.sendRemoteInput(
+                                                    bridgeUrl,
+                                                    JSONObject().put("kind", "mouse_tap_abs").put("nx", mapped.first.toDouble()).put("ny", mapped.second.toDouble()).put("button", "left").put("monitor", monitorId)
+                                                )
+                                            }
                                         }
                                     }
                                 },
@@ -242,13 +248,15 @@ fun RemoteDesktopFullscreenDialog(
                                     if (inputMode == "mouse") {
                                         scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "double_click")) }
                                     } else {
-                                        val bmp = liveBitmap ?: return@detectTapGestures
-                                        val (nx, ny) = mapTapToNormalized(pos, bmp) ?: return@detectTapGestures
-                                        scope.launch {
-                                            LanBridgeClient.sendRemoteInput(
-                                                bridgeUrl,
-                                                JSONObject().put("kind", "mouse_tap_abs").put("nx", nx).put("ny", ny).put("button", "double").put("monitor", monitorId)
-                                            )
+                                        val bmp = liveBitmap
+                                        val mapped = if (bmp != null) mapTapToNormalized(pos, bmp) else null
+                                        if (mapped != null) {
+                                            scope.launch {
+                                                LanBridgeClient.sendRemoteInput(
+                                                    bridgeUrl,
+                                                    JSONObject().put("kind", "mouse_tap_abs").put("nx", mapped.first.toDouble()).put("ny", mapped.second.toDouble()).put("button", "double").put("monitor", monitorId)
+                                                )
+                                            }
                                         }
                                     }
                                 },
@@ -256,13 +264,15 @@ fun RemoteDesktopFullscreenDialog(
                                     if (inputMode == "mouse") {
                                         scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "right_click")) }
                                     } else {
-                                        val bmp = liveBitmap ?: return@detectTapGestures
-                                        val (nx, ny) = mapTapToNormalized(pos, bmp) ?: return@detectTapGestures
-                                        scope.launch {
-                                            LanBridgeClient.sendRemoteInput(
-                                                bridgeUrl,
-                                                JSONObject().put("kind", "mouse_tap_abs").put("nx", nx).put("ny", ny).put("button", "right").put("monitor", monitorId)
-                                            )
+                                        val bmp = liveBitmap
+                                        val mapped = if (bmp != null) mapTapToNormalized(pos, bmp) else null
+                                        if (mapped != null) {
+                                            scope.launch {
+                                                LanBridgeClient.sendRemoteInput(
+                                                    bridgeUrl,
+                                                    JSONObject().put("kind", "mouse_tap_abs").put("nx", mapped.first.toDouble()).put("ny", mapped.second.toDouble()).put("button", "right").put("monitor", monitorId)
+                                                )
+                                            }
                                         }
                                     }
                                 }
