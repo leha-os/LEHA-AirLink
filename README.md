@@ -1,6 +1,6 @@
 # LEHA AirLink
 
-**Version:** `1.1.1` | **License:** MIT (`Copyright (c) 2026 LEHA`)
+**Version:** `1.1.1` | **License:** Apache License 2.0 (`Copyright (c) 2026 LEHA`)
 
 LEHA AirLink is a multi-device local-network synchronization, file transfer, remote desktop, and extended display suite built for Windows desktops and Android phones/tablets.
 
