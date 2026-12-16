@@ -65,7 +65,13 @@ class ShareReceiverActivity : ComponentActivity() {
                             val res = LanBridgeClient.uploadUri(this@ShareReceiverActivity, savedUrl, uri) { pct ->
                                 currentProgress = pct
                             }
-                            if (res.isSuccess) okCounter.incrementAndGet()
+                            if (res.isSuccess) {
+                                okCounter.incrementAndGet()
+                            } else {
+                                val pcLabel = LanBridgeClient.getSavedPcName(this@ShareReceiverActivity).ifBlank { "PC" }
+                                val queued = OfflineOutboxManager.enqueueUri(this@ShareReceiverActivity, "__pc__", pcLabel, uri)
+                                if (queued.isSuccess) okCounter.incrementAndGet()
+                            }
                             completedCount = doneCounter.incrementAndGet()
                         }
                     }

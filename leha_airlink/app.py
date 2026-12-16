@@ -18,7 +18,9 @@ from .chat import ChatManager
 from .config import ConfigManager
 from .discovery import PeerDiscovery
 from .events import EventBus
+from .extend_display import ExtendDisplayManager
 from .fs_explorer import PCFileExplorer, PhoneExplorerHub
+from .mesh import MeshDeviceRegistry, OfflineQueueManager
 from .mobile_server import MobileBridgeServer
 from .phone_mirror import PhoneMirrorManager
 from .pro_tools import ClipboardSyncHub
@@ -341,16 +343,45 @@ class LehaAirLinkApp:
         self.pc_explorer = PCFileExplorer(self.config)
         self.phone_hub = PhoneExplorerHub(self.config, self.bus, self.transfer)
         self.clipboard = ClipboardSyncHub(self.config, self.bus)
+        self.mesh = MeshDeviceRegistry(self.config, self.bus)
+        self.offline_queue = OfflineQueueManager(self.config, self.bus, self.mesh)
+        self.extend_display = ExtendDisplayManager(self._base_dir)
+        def _on_agent_beacon(msg: dict) -> None:
+            did = msg.get("device_id", msg.get("sender_ip", "android"))
+            name = msg.get("name", "Android")
+            ip = msg.get("sender_ip", "")
+            port = int(msg.get("port", 53413))
+            dtype = msg.get("device_type") or ("tablet" if "tab" in name.lower() else "phone")
+            self.phone_hub.register_native_agent(did, name, ip, port)
+            self.mesh.upsert_device(
+                device_id=did,
+                name=name,
+                device_type=dtype,
+                ip=ip,
+                os_name="Android",
+                agent_port=port,
+                online=True,
+                remote_screen_active=bool(msg.get("remote_screen_active", False)),
+            )
+
+        def _on_peer_seen(peer: dict) -> None:
+            self.mesh.upsert_device(
+                device_id=peer.get("device_id", ""),
+                name=peer.get("name", ""),
+                device_type="pc",
+                ip=peer.get("ip", ""),
+                os_name=peer.get("os", "PC"),
+                transfer_port=int(peer.get("port", 53411)),
+                mac=peer.get("mac", ""),
+                online=bool(peer.get("online", True)),
+            )
+
         self.discovery = PeerDiscovery(
             self.config,
             self.bus,
             on_group_chat=self.chat.handle_incoming_group_chat,
-            on_phone_agent=lambda msg: self.phone_hub.register_native_agent(
-                msg.get("device_id", msg.get("sender_ip", "android")),
-                msg.get("name", "Android"),
-                msg.get("sender_ip", ""),
-                int(msg.get("port", 53413)),
-            ),
+            on_phone_agent=_on_agent_beacon,
+            on_peer_seen=_on_peer_seen,
         )
         self.chat.bind_discovery(self.discovery)
         self.mobile = MobileBridgeServer(
@@ -362,6 +393,9 @@ class LehaAirLinkApp:
             self.phone_hub,
             self.clipboard,
             self.chat,
+            self.mesh,
+            self.offline_queue,
+            self.extend_display,
         )
         self.tunnel = RemoteTunnelManager(self._base_dir, self.bus, lambda: self.mobile.token)
         self.mirror = PhoneMirrorManager(self._base_dir, self.bus)
@@ -377,6 +411,9 @@ class LehaAirLinkApp:
             clipboard_hub=self.clipboard,
             tunnel=self.tunnel,
             mirror=self.mirror,
+            mesh=self.mesh,
+            offline_queue=self.offline_queue,
+            extend_display=self.extend_display,
             web_dir=self._web_dir,
             on_shutdown=self.shutdown,
             on_focus_window=self.focus_or_reopen_window,
@@ -389,6 +426,8 @@ class LehaAirLinkApp:
         self.chat.start()
         self.mobile.start()
         self.clipboard.start()
+        self.mesh.start()
+        self.offline_queue.start()
         port = self.api.start()
         self._url = f"http://127.0.0.1:{port}"
         if self._initial_share_paths:
@@ -409,6 +448,8 @@ class LehaAirLinkApp:
         self._stop_event.set()
         self.mirror.stop_all_mirrors()
         self.tunnel.stop_tunnel()
+        self.offline_queue.stop()
+        self.mesh.stop()
         self.clipboard.stop()
         self.mobile.stop()
         self.transfer.stop()

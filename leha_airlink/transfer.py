@@ -160,7 +160,10 @@ class TransferEngine:
                 return
 
             if ftype == "file_offer":
-                self._handle_incoming_offer(conn, addr, frame)
+                self._handle_incoming_offer(conn, addr, frame, is_offline=False)
+                return
+            if ftype == "offline_delivery":
+                self._handle_incoming_offer(conn, addr, frame, is_offline=True)
                 return
         except Exception:
             pass
@@ -170,7 +173,7 @@ class TransferEngine:
             except OSError:
                 pass
 
-    def _handle_incoming_offer(self, conn: socket.socket, addr: Tuple[str, int], offer: Dict) -> None:
+    def _handle_incoming_offer(self, conn: socket.socket, addr: Tuple[str, int], offer: Dict, is_offline: bool = False) -> None:
         local_pin = self._config.get("pair_pin", "")
         remote_digest = offer.get("pin_digest", "")
         if local_pin and not verify_pin_digest(local_pin, remote_digest):
@@ -182,7 +185,7 @@ class TransferEngine:
         sender_name = offer.get("sender_name") or addr[0]
         request_id = uuid.uuid4().hex[:12]
 
-        confirm = bool(self._config.get("confirm_incoming", True))
+        confirm = False if is_offline else bool(self._config.get("confirm_incoming", True))
         if local_pin and self._config.get("auto_accept_pin", False) and verify_pin_digest(local_pin, remote_digest):
             confirm = False
 
@@ -303,6 +306,11 @@ class TransferEngine:
                 },
             )
             send_json_frame(conn, {"done": True})
+            if is_offline:
+                self._bus.publish(
+                    "offline_received",
+                    {"sender_name": sender_name, "label": label, "file_count": len(files_meta), "total_bytes": total_size},
+                )
         except Exception as exc:
             self.update_transfer(transfer_id, {"status": "error", "error": str(exc)})
 

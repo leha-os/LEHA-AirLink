@@ -27,11 +27,13 @@ class PeerDiscovery:
         bus: EventBus,
         on_group_chat: Optional[Callable[[Dict], None]] = None,
         on_phone_agent: Optional[Callable[[Dict], None]] = None,
+        on_peer_seen: Optional[Callable[[Dict], None]] = None,
     ) -> None:
         self._config = config
         self._bus = bus
         self._on_group_chat = on_group_chat
         self._on_phone_agent = on_phone_agent
+        self._on_peer_seen = on_peer_seen
         self._lock = threading.RLock()
         self._peers: Dict[str, Dict] = {}
         self._running = False
@@ -221,6 +223,11 @@ class PeerDiscovery:
             updated_hosts.insert(0, {"name": name, "ip": ip, "mac": norm_mac})
             if updated_hosts != hosts:
                 self._config.update({"known_wol_hosts": updated_hosts[:24]})
+        if self._on_peer_seen:
+            try:
+                self._on_peer_seen(dict(record))
+            except Exception:
+                pass
         if changed:
             self._bus.publish("peers_updated", {"peers": self.get_peers()})
 

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LEHA AirLink</string>
-    <string name="share_label">Gửi sang PC (LEHA AirLink)</string>
+    <string name="share_label">Gửi qua LEHA AirLink</string>
+    <string name="accessibility_desc">Cho phép LEHA AirLink thực hiện thao tác chạm, vuốt và điều hướng khi điều khiển từ xa giữa các thiết bị của bạn.</string>
 </resources>

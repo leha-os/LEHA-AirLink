@@ -42,6 +42,10 @@
     activeMirrorSerial: "",
     telemetry: {},
     wolHosts: [],
+    meshDevices: [],
+    offlineQueue: [],
+    extendStatus: { monitors: [], monitor_count: 1, has_extended_display: false },
+    activeAndroidRemoteId: "",
     previewTarget: null,
     pendingOfferId: null,
   };
@@ -300,44 +304,81 @@
   }
 
   function getUnifiedRadarDevices() {
-    const pcs = (state.peers || []).map((p) => ({
-      id: p.device_id,
-      kind: "pc",
-      name: p.name,
-      ip: p.ip,
-      os: p.os || "PC",
-      online: Boolean(p.online),
-      pin_required: Boolean(p.pin_required),
-    }));
+    const byId = new Map();
 
-    const phoneMap = new Map();
+    // 1. Persisted Mesh nodes (keeps Z Fold 7, Tab S9, other PCs selectable even while Offline!)
+    (state.meshDevices || []).forEach((m) => {
+      if (m.is_self) return;
+      byId.set(m.device_id, {
+        id: m.device_id,
+        meshId: m.device_id,
+        phoneFsId: m.device_type !== "pc" ? m.device_id : null,
+        kind: m.device_type === "pc" ? "pc" : "mesh_mobile",
+        deviceType: m.device_type || "phone",
+        name: m.name || m.ip || m.device_id,
+        ip: m.ip || "",
+        os: m.os || (m.device_type === "tablet" ? "Android Tablet" : m.device_type === "phone" ? "Android" : "PC"),
+        online: Boolean(m.online),
+        pin_required: false,
+        remote_screen_active: Boolean(m.remote_screen_active),
+      });
+    });
+
+    // 2. Live LAN PC peers
+    (state.peers || []).forEach((p) => {
+      byId.set(p.device_id, {
+        id: p.device_id,
+        meshId: p.device_id,
+        kind: "pc",
+        deviceType: "pc",
+        name: p.name,
+        ip: p.ip,
+        os: p.os || "PC",
+        online: Boolean(p.online),
+        pin_required: Boolean(p.pin_required),
+        remote_screen_active: false,
+      });
+    });
+
+    // 3. Live Phone Explorer agents / browser bridges
     (state.phoneFsDevices || []).forEach((d) => {
-      phoneMap.set(d.ip || d.id, {
-        id: `phonefs:${d.id}`,
+      const existing = byId.get(d.id);
+      byId.set(d.id, {
+        id: existing ? existing.id : `phonefs:${d.id}`,
+        meshId: d.id,
         phoneFsId: d.id,
         kind: "phone_fs",
-        name: d.name || `Điện thoại (${d.ip})`,
+        deviceType: existing ? existing.deviceType : (String(d.name || "").toLowerCase().includes("tab") ? "tablet" : "phone"),
+        name: d.name || `Di động (${d.ip})`,
         ip: d.ip || "",
         os: d.kind === "agent" ? "Android App" : "Di động (QR)",
         online: true,
         pin_required: false,
+        remote_screen_active: existing ? existing.remote_screen_active : false,
       });
     });
+
+    // 4. Connected QR browsers not yet in list
+    const existingIps = new Set(Array.from(byId.values()).map((x) => x.ip).filter(Boolean));
     (state.mobile?.phones || []).forEach((p) => {
-      if (!phoneMap.has(p.ip)) {
-        phoneMap.set(p.ip, {
-          id: `phoneqr:${p.ip}`,
+      if (!existingIps.has(p.ip)) {
+        const qid = `phoneqr:${p.ip}`;
+        byId.set(qid, {
+          id: qid,
+          meshId: qid,
           kind: "phone_qr",
-          name: `${p.device_type || "Điện thoại"} (${p.ip})`,
+          deviceType: "phone",
+          name: `${p.device_type || "Di động"} (${p.ip})`,
           ip: p.ip,
           os: "Di động (QR)",
           online: true,
           pin_required: false,
+          remote_screen_active: false,
         });
       }
     });
 
-    return [...pcs, ...Array.from(phoneMap.values())];
+    return Array.from(byId.values()).sort((a, b) => Number(b.online) - Number(a.online));
   }
 
   function renderPeers() {
@@ -360,7 +401,8 @@
         .map((d) => {
           const sel = d.id === state.selectedPeerId ? "selected" : "";
           const pin = d.pin_required ? '<span class="pill-muted">PIN</span>' : "";
-          const kindTag = d.kind === "pc" ? '<span class="pill-muted">PC</span>' : '<span class="pill-teal">ĐT</span>';
+          const kindLabel = d.deviceType === "pc" ? "PC" : d.deviceType === "tablet" ? "Tab" : "ĐT";
+          const kindTag = d.deviceType === "pc" ? '<span class="pill-muted">PC</span>' : `<span class="pill-teal">${kindLabel}</span>`;
           const st = d.online ? '<span class="pill-ok">Online</span>' : '<span class="pill-muted">Offline</span>';
           return `
             <div class="peer-card ${sel}" data-peer-id="${esc(d.id)}">
@@ -418,7 +460,9 @@
       return;
     }
     btn.disabled = false;
-    btn.textContent = `Gửi ${state.lanQueue.length} mục tới ${target.name}`;
+    btn.textContent = target.online
+      ? `Gửi ${state.lanQueue.length} mục tới ${target.name}`
+      : `Gửi Offline ${state.lanQueue.length} mục tới ${target.name}`;
   }
 
   function renderMobile() {
@@ -611,6 +655,69 @@
   }
 
 
+
+  function renderOfflineQueue() {
+    const panel = $("offlineQueuePanel");
+    const list = $("offlineQueueList");
+    const badge = $("offlineQueueCount");
+    if (!panel || !list) return;
+    const items = state.offlineQueue || [];
+    panel.classList.toggle("hidden", items.length === 0);
+    if (badge) badge.textContent = `${items.length} tệp chờ`;
+    if (items.length === 0) return;
+
+    list.innerHTML = items
+      .map(
+        (it) => `
+        <div class="tx-row">
+          <div class="tx-head">
+            <div>
+              <div class="tx-title">${esc(it.filename)} <span class="pill-teal">Chờ giao Offline</span></div>
+              <div class="tx-meta">Từ ${esc(it.sender_name)} → ${esc(it.target_name)} · ${fmtBytes(it.size)}</div>
+            </div>
+            <button class="btn btn-outline btn-sm" data-cancel-offline="${esc(it.id)}">Hủy</button>
+          </div>
+        </div>`
+      )
+      .join("");
+  }
+
+  function renderExtendStatus() {
+    const st = state.extendStatus || {};
+    const badge = $("extendMonitorBadge");
+    const info = $("extendMonitorsInfo");
+    if (badge) {
+      badge.textContent = `${st.monitor_count || 1} màn hình`;
+      badge.className = st.has_extended_display ? "pill-ok" : "pill-muted";
+    }
+    if (info) {
+      const names = (st.monitors || []).filter((m) => m.id >= 0).map((m) => `${m.name} (${m.width}x${m.height})`).join(" · ");
+      info.textContent = st.has_extended_display
+        ? `Phát hiện: ${names}. Mở chế độ Màn hình phụ trên Tab S9 và chọn Màn hình 2.`
+        : `Hiện có: ${names || "Màn hình chính"}. Cài màn hình ảo thứ 2 để kéo cửa sổ PC độc lập sang Samsung Tab S9.`;
+    }
+  }
+
+  function renderMeshRemoteAndroid() {
+    const box = $("meshRemoteAndroidList");
+    if (!box) return;
+    const active = (state.meshDevices || []).filter((d) => !d.is_self && d.device_type !== "pc" && d.online && d.remote_screen_active);
+    if (active.length === 0) {
+      box.innerHTML = '<span class="muted">Chưa có điện thoại/máy tính bảng nào bật chia sẻ màn hình qua WiFi trong ứng dụng LEHA AirLink.</span>';
+      return;
+    }
+    box.innerHTML = active
+      .map(
+        (d) => `
+        <button class="device-tab active" data-open-android-remote="${esc(d.device_id)}" data-ar-name="${esc(d.name)}">
+          <span>${esc(d.name)}</span>
+          <span class="pill-ok">Xem &amp; Điều khiển</span>
+        </button>`
+      )
+      .join("");
+  }
+
+
   function renderWolHosts() {
     const macPill = $("hostMacPill");
     if (macPill) {
@@ -670,6 +777,9 @@
       state.mirror = await apiGet("/api/mirror/state");
       renderMirror();
     renderWolHosts();
+    renderOfflineQueue();
+    renderExtendStatus();
+    renderMeshRemoteAndroid();
     } catch (_) {
       // Ignore transient loopback errors
     }
@@ -1193,6 +1303,19 @@
         } else if (type === "mirror_updated") {
           state.mirror = data;
           renderMirror();
+        } else if (type === "mesh_updated") {
+          state.meshDevices = data.devices || [];
+          renderPeers();
+          renderMeshRemoteAndroid();
+        } else if (type === "offline_queue_updated") {
+          state.offlineQueue = data.items || [];
+          renderOfflineQueue();
+        } else if (type === "offline_delivered") {
+          toast(`Đã giao tự động "${data.filename}" tới ${data.target_name}!`);
+          if (state.config.sound_transfer) playCue("transfer");
+        } else if (type === "offline_received") {
+          toast(`Đã tự động nhận tệp Offline từ ${data.sender_name}: ${data.label}`);
+          if (state.config.sound_transfer) playCue("transfer");
         } else if (type === "tunnel_updated") {
           state.tunnel = data;
           renderTunnel();
@@ -1382,6 +1505,39 @@
       const target = getUnifiedRadarDevices().find((d) => d.id === state.selectedPeerId);
       if (!target) return;
       const paths = state.lanQueue.map((x) => x.path);
+
+      if (!target.online) {
+        const res = await apiPost("/api/offline/enqueue", {
+          target_device_id: target.meshId || target.id,
+          target_name: target.name,
+          paths,
+        });
+        if (res.ok) {
+          state.lanQueue = [];
+          renderLanQueue();
+          toast(`Đã xếp hàng Offline ${res.queued} tệp cho ${target.name} — tự động giao khi máy bật.`);
+        } else {
+          toast(res.error || "Không thể xếp hàng gửi offline");
+        }
+        return;
+      }
+
+      if (target.kind === "mesh_mobile") {
+        // Online Android app node registered via mesh -> enqueue into offline inbox so Android auto-downloads to Gallery immediately!
+        const res = await apiPost("/api/offline/enqueue", {
+          target_device_id: target.meshId,
+          target_name: target.name,
+          paths,
+        });
+        if (res.ok) {
+          state.lanQueue = [];
+          renderLanQueue();
+          toast(`Đã gửi ${res.queued} tệp tới ${target.name} (tự động tải vào Bộ sưu tập).`);
+        } else {
+          toast(res.error || "Không thể gửi tới thiết bị");
+        }
+        return;
+      }
 
       if (target.kind === "phone_fs") {
         const res = await apiPost("/api/phone-fs/upload", {
@@ -1979,6 +2135,64 @@
       }
     });
 
+    // Offline Queue, Extend Screen, and Direct Android Remote Bindings
+    $("offlineQueueList").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-cancel-offline]");
+      if (!btn) return;
+      const res = await apiPost("/api/offline/cancel", { id: btn.dataset.cancelOffline });
+      if (res.ok) { state.offlineQueue = res.items || []; renderOfflineQueue(); }
+    });
+
+    document.querySelectorAll("[data-extend-mode]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const res = await apiPost("/api/extend/mode", { mode: btn.dataset.extendMode });
+        if (res.extend) { state.extendStatus = res.extend; renderExtendStatus(); }
+        toast(res.message || "Đã chuyển chế độ hiển thị");
+      });
+    });
+    $("installVirtualDisplayBtn").addEventListener("click", async () => {
+      const res = await apiPost("/api/extend/install-driver");
+      toast(res.message || "Đang mở trình cài màn hình ảo");
+    });
+
+    $("meshRemoteAndroidList").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-open-android-remote]");
+      if (!btn) return;
+      const did = btn.dataset.openAndroidRemote;
+      state.activeAndroidRemoteId = did;
+      $("androidRemoteTitle").textContent = `Điều khiển trực tiếp: ${btn.dataset.arName || did}`;
+      $("androidRemoteImg").src = `/api/android-remote/mjpeg?device_id=${encodeURIComponent(did)}&ts=${Date.now()}`;
+      $("androidRemoteModal").classList.remove("hidden");
+    });
+    $("androidRemoteCloseBtn").addEventListener("click", () => {
+      $("androidRemoteImg").src = "";
+      state.activeAndroidRemoteId = "";
+      $("androidRemoteModal").classList.add("hidden");
+    });
+    $("androidRemoteImg").addEventListener("click", (ev) => {
+      if (!state.activeAndroidRemoteId) return;
+      const rect = $("androidRemoteImg").getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+      apiPost("/api/android-remote/input", {
+        device_id: state.activeAndroidRemoteId,
+        kind: "tap",
+        nx,
+        ny,
+      });
+    });
+    document.querySelectorAll("[data-ar-key]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!state.activeAndroidRemoteId) return;
+        apiPost("/api/android-remote/input", {
+          device_id: state.activeAndroidRemoteId,
+          kind: "key",
+          key: btn.dataset.arKey,
+        });
+      });
+    });
+
     // Offer Dialog
     $("acceptOfferBtn").addEventListener("click", async () => {
       if (state.pendingOfferId) {
@@ -2011,6 +2225,9 @@
     state.mirror = boot.mirror || state.mirror;
     state.telemetry = boot.telemetry || {};
     state.wolHosts = boot.wol_hosts || [];
+    state.meshDevices = boot.mesh_devices || [];
+    state.offlineQueue = boot.offline_queue || [];
+    state.extendStatus = boot.extend || state.extendStatus;
     state.chatLanChannels = boot.chat_lan || { __lan_room__: [] };
     state.chatRemote = boot.chat_remote || state.chatRemote;
 

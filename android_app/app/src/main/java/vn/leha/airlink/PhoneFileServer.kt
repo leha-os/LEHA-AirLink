@@ -41,7 +41,8 @@ object PhoneFileServer {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var appContext: Context? = null
     private val pool = Executors.newCachedThreadPool()
-    private val deviceId = "android-" + UUID.randomUUID().toString().take(8)
+    private fun currentDeviceId(): String = appContext?.let { LanBridgeClient.getLocalDeviceId(it) } ?: "android-node"
+    private fun currentDeviceType(): String = appContext?.let { LanBridgeClient.getLocalDeviceType(it) } ?: "phone"
 
     fun isRunning(): Boolean = running.get()
 
@@ -116,11 +117,14 @@ object PhoneFileServer {
             val host = uri.host ?: return
             val authority = if (uri.port > 0) "$host:${uri.port}" else host
             val token = uri.getQueryParameter("t") ?: ""
-            val endpoint = "$scheme://$authority/api/phone/register-agent?t=${URLEncoder.encode(token, "UTF-8")}"
+            val endpoint = "$scheme://$authority/api/mesh/register?t=${URLEncoder.encode(token, "UTF-8")}"
             val payload = JSONObject().apply {
-                put("device_id", deviceId)
+                put("device_id", currentDeviceId())
                 put("name", deviceDisplayName())
+                put("device_type", currentDeviceType())
                 put("port", PORT_HTTP)
+                put("agent_active", true)
+                put("remote_screen_active", AndroidScreenCaster.isCasting())
             }.toString().toByteArray(Charsets.UTF_8)
 
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -143,9 +147,12 @@ object PhoneFileServer {
             val payload = JSONObject().apply {
                 put("proto", "LEHA-LINK/1.0")
                 put("kind", "phone_agent")
-                put("device_id", deviceId)
+                put("device_id", currentDeviceId())
                 put("name", deviceDisplayName())
+                put("device_type", currentDeviceType())
                 put("port", PORT_HTTP)
+                put("agent_active", true)
+                put("remote_screen_active", AndroidScreenCaster.isCasting())
             }.toString().toByteArray(Charsets.UTF_8)
 
             var tick = 0
@@ -231,7 +238,7 @@ object PhoneFileServer {
                     method == "GET" && path == "/api/fs/info" -> {
                         val obj = JSONObject().apply {
                             put("ok", true)
-                            put("device_id", deviceId)
+                            put("device_id", currentDeviceId())
                             put("name", deviceDisplayName())
                             put("port", PORT_HTTP)
                             put("writable", true)
@@ -244,6 +251,10 @@ object PhoneFileServer {
                         handleUpload(input, out, params["dir"] ?: "", params["name"] ?: "file.bin", contentLength)
                     method == "POST" && path == "/api/fs/mkdir" ->
                         handleMkdir(out, params["dir"] ?: "", params["name"] ?: "")
+                    method == "GET" && path == "/api/remote/mjpeg" ->
+                        handleAndroidMjpegStream(out)
+                    method == "POST" && path == "/api/remote/input" ->
+                        handleAndroidRemoteInput(input, out, contentLength)
                     else -> sendJson(out, 404, JSONObject().put("ok", false).put("error", "Not found"))
                 }
             } catch (_: Exception) {
@@ -428,4 +439,64 @@ object PhoneFileServer {
         }
         return map
     }
+
+    private fun handleAndroidMjpegStream(out: OutputStream) {
+        if (!AndroidScreenCaster.isCasting()) {
+            sendJson(out, 503, JSONObject().put("ok", false).put("error", "Thiết bị chưa bật chia sẻ màn hình."))
+            return
+        }
+        val hdr = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: multipart/x-mixed-replace; boundary=lehafrm\r\n" +
+            "Cache-Control: no-store, no-cache\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(hdr.toByteArray(Charsets.UTF_8))
+        out.flush()
+        try {
+            while (running.get() && AndroidScreenCaster.isCasting()) {
+                val frame = AndroidScreenCaster.getLatestJpeg()
+                if (frame != null && frame.isNotEmpty()) {
+                    val part = "--lehafrm\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.size}\r\n\r\n"
+                    out.write(part.toByteArray(Charsets.UTF_8))
+                    out.write(frame)
+                    out.write("\r\n".toByteArray(Charsets.UTF_8))
+                    out.flush()
+                }
+                Thread.sleep(65)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun handleAndroidRemoteInput(input: InputStream, out: OutputStream, contentLength: Long) {
+        val len = contentLength.coerceIn(0L, 65536L).toInt()
+        val buf = ByteArray(len)
+        var readTotal = 0
+        while (readTotal < len) {
+            val r = input.read(buf, readTotal, len - readTotal)
+            if (r == -1) break
+            readTotal += r
+        }
+        val body = try { JSONObject(String(buf, 0, readTotal, Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
+        if (!LehaRemoteAccessibilityService.isEnabled()) {
+            sendJson(out, 403, JSONObject().put("ok", false).put("error", "Chưa bật quyền Trợ năng (LEHA AirLink Remote Control) trên thiết bị."))
+            return
+        }
+        val kind = body.optString("kind", "").lowercase()
+        val ok = when (kind) {
+            "tap", "mouse_tap_abs" -> LehaRemoteAccessibilityService.performTap(
+                body.optDouble("nx", 0.5).toFloat(),
+                body.optDouble("ny", 0.5).toFloat()
+            )
+            "swipe" -> LehaRemoteAccessibilityService.performSwipe(
+                body.optDouble("nx1", 0.5).toFloat(),
+                body.optDouble("ny1", 0.5).toFloat(),
+                body.optDouble("nx2", 0.5).toFloat(),
+                body.optDouble("ny2", 0.5).toFloat()
+            )
+            "key" -> LehaRemoteAccessibilityService.performGlobalKey(body.optString("key", ""))
+            else -> false
+        }
+        sendJson(out, if (ok) 200 else 400, JSONObject().put("ok", ok))
+    }
+
 }

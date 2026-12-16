@@ -48,6 +48,26 @@ data class PcEntryItem(
 )
 
 
+
+data class MeshDeviceItem(
+    val deviceId: String,
+    val name: String,
+    val deviceType: String, // "pc" | "phone" | "tablet"
+    val ip: String,
+    val agentPort: Int,
+    val mac: String,
+    val online: Boolean,
+    val isSelf: Boolean,
+    val remoteScreenActive: Boolean
+)
+
+data class OfflineInboxItem(
+    val id: String,
+    val senderName: String,
+    val filename: String,
+    val size: Long
+)
+
 data class MonitorInfo(
     val id: Int,
     val name: String,
@@ -756,5 +776,343 @@ object LanBridgeClient {
             emptyList()
         }
     }
+
+
+    fun getLocalDeviceId(context: Context): String {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val existing = prefs.getString("local_device_id", "") ?: ""
+        if (existing.isNotBlank()) return existing
+        val modelTag = Build.MODEL.replace(Regex("[^A-Za-z0-9]"), "").lowercase().take(10)
+        val fresh = "and_${modelTag}_${java.util.UUID.randomUUID().toString().replace("-", "").take(6)}"
+        prefs.edit().putString("local_device_id", fresh).apply()
+        return fresh
+    }
+
+    fun getLocalDeviceName(): String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+
+    fun getLocalDeviceType(context: Context): String {
+        val modelLow = Build.MODEL.lowercase()
+        if (modelLow.contains("tab") || modelLow.contains("pad")) return "tablet"
+        if (modelLow.contains("fold")) return "phone"
+        return if (context.resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "phone"
+    }
+
+    /** Register this device into the 3-device Mesh Hub and retrieve all synced devices + pending Offline Inbox. */
+    suspend fun syncMeshAndInbox(
+        context: Context,
+        bridgeUrl: String,
+        agentActive: Boolean,
+        screenActive: Boolean
+    ): Result<Pair<List<MeshDeviceItem>, List<OfflineInboxItem>>> = withContext(Dispatchers.IO) {
+        try {
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext Result.failure(IllegalArgumentException("Chưa kết nối"))
+            val url = "$base/api/mesh/register?t=${URLEncoder.encode(token, "UTF-8")}"
+            val payload = JSONObject().apply {
+                put("device_id", getLocalDeviceId(context))
+                put("name", getLocalDeviceName())
+                put("device_type", getLocalDeviceType(context))
+                put("os", "Android ${Build.VERSION.RELEASE}")
+                put("port", PhoneFileServer.PORT_HTTP)
+                put("agent_active", agentActive)
+                put("remote_screen_active", screenActive)
+            }
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 4000
+                readTimeout = 6000
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            val obj = JSONObject(body)
+            if (!obj.optBoolean("ok")) return@withContext Result.failure(RuntimeException("Mesh sync rejected"))
+
+            val myId = getLocalDeviceId(context)
+            val devArr = obj.optJSONArray("devices") ?: JSONArray()
+            val devs = ArrayList<MeshDeviceItem>()
+            for (i in 0 until devArr.length()) {
+                val d = devArr.getJSONObject(i)
+                val did = d.optString("device_id")
+                if (did == myId) continue
+                devs.add(
+                    MeshDeviceItem(
+                        deviceId = did,
+                        name = d.optString("name", did),
+                        deviceType = d.optString("device_type", "pc"),
+                        ip = d.optString("ip", ""),
+                        agentPort = d.optInt("agent_port", PhoneFileServer.PORT_HTTP),
+                        mac = d.optString("mac", ""),
+                        online = d.optBoolean("online", false),
+                        isSelf = false,
+                        remoteScreenActive = d.optBoolean("remote_screen_active", false)
+                    )
+                )
+            }
+
+            val inArr = obj.optJSONArray("inbox") ?: JSONArray()
+            val inbox = ArrayList<OfflineInboxItem>()
+            for (i in 0 until inArr.length()) {
+                val it = inArr.getJSONObject(i)
+                inbox.add(
+                    OfflineInboxItem(
+                        id = it.getString("id"),
+                        senderName = it.optString("sender_name", "LEHA"),
+                        filename = it.optString("filename", "file.bin"),
+                        size = it.optLong("size", 0L)
+                    )
+                )
+            }
+            Result.success(devs to inbox)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun buildOfflineDownloadUrl(bridgeUrl: String, itemId: String): String {
+        val (base, token, _) = parseEndpoint(bridgeUrl) ?: return ""
+        return "$base/api/offline/download/${URLEncoder.encode(itemId, "UTF-8")}?t=${URLEncoder.encode(token, "UTF-8")}"
+    }
+
+    suspend fun ackOfflineItem(bridgeUrl: String, itemId: String) = withContext(Dispatchers.IO) {
+        try {
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext
+            val url = "$base/api/offline/ack?t=${URLEncoder.encode(token, "UTF-8")}"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 3000
+                readTimeout = 4000
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.use { it.write(JSONObject().put("id", itemId).toString().toByteArray(Charsets.UTF_8)) }
+            conn.responseCode
+            conn.disconnect()
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Enqueue a file via the PC Hub's Offline Queue for another mesh device (e.g. Fold 7 -> Tab S9). */
+    suspend fun enqueueOfflineUriToHub(
+        context: Context,
+        bridgeUrl: String,
+        targetDeviceId: String,
+        targetName: String,
+        uri: Uri,
+        onProgress: (Int) -> Unit
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext Result.failure(IllegalArgumentException("Hub offline"))
+            val name = resolveDisplayName(context, uri)
+            val totalSize = resolveFileSize(context, uri)
+            val url = "$base/api/offline/enqueue?t=${URLEncoder.encode(token, "UTF-8")}" +
+                "&target_id=${URLEncoder.encode(targetDeviceId, "UTF-8")}" +
+                "&target_name=${URLEncoder.encode(targetName, "UTF-8")}" +
+                "&sender_id=${URLEncoder.encode(getLocalDeviceId(context), "UTF-8")}" +
+                "&sender_name=${URLEncoder.encode(getLocalDeviceName(), "UTF-8")}" +
+                "&name=${URLEncoder.encode(name, "UTF-8")}"
+
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                connectTimeout = 8000
+                readTimeout = 90000
+                setRequestProperty("Content-Type", "application/octet-stream")
+                if (totalSize >= 0) setFixedLengthStreamingMode(totalSize) else setChunkedStreamingMode(IO_BUFFER)
+            }
+            context.contentResolver.openInputStream(uri)?.use { rawIn ->
+                BufferedInputStream(rawIn, IO_BUFFER).use { inp ->
+                    BufferedOutputStream(conn.outputStream, IO_BUFFER).use { out ->
+                        val buf = ByteArray(IO_BUFFER)
+                        var sent = 0L
+                        var n: Int
+                        while (inp.read(buf).also { n = it } != -1) {
+                            out.write(buf, 0, n)
+                            sent += n
+                            if (totalSize > 0) onProgress(((sent * 100) / totalSize).toInt().coerceIn(0, 100))
+                        }
+                        out.flush()
+                    }
+                }
+            } ?: return@withContext Result.failure(IllegalStateException("Không đọc được tệp"))
+            val code = conn.responseCode
+            conn.disconnect()
+            if (code in 200..299) {
+                onProgress(100)
+                Result.success(name)
+            } else {
+                Result.failure(RuntimeException("HTTP $code"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /** Flush a locally saved Android offline outbox File to the PC once the PC comes online. */
+    suspend fun uploadLocalFileToHub(
+        context: Context,
+        bridgeUrl: String,
+        item: LocalOfflineOutboxItem
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val file = File(item.localPath)
+            if (!file.isFile) return@withContext false
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext false
+            val isPcTarget = item.targetDeviceId == "__pc__" || item.targetDeviceId.startsWith("pc_")
+            val url = if (isPcTarget) {
+                "$base/api/upload?t=${URLEncoder.encode(token, "UTF-8")}&name=${URLEncoder.encode(item.fileName, "UTF-8")}&mode=media"
+            } else {
+                "$base/api/offline/enqueue?t=${URLEncoder.encode(token, "UTF-8")}" +
+                    "&target_id=${URLEncoder.encode(item.targetDeviceId, "UTF-8")}" +
+                    "&target_name=${URLEncoder.encode(item.targetName, "UTF-8")}" +
+                    "&sender_id=${URLEncoder.encode(getLocalDeviceId(context), "UTF-8")}" +
+                    "&sender_name=${URLEncoder.encode(getLocalDeviceName(), "UTF-8")}" +
+                    "&name=${URLEncoder.encode(item.fileName, "UTF-8")}"
+            }
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                connectTimeout = 8000
+                readTimeout = 90000
+                setFixedLengthStreamingMode(file.length())
+                setRequestProperty("Content-Type", "application/octet-stream")
+            }
+            BufferedInputStream(java.io.FileInputStream(file), IO_BUFFER).use { inp ->
+                BufferedOutputStream(conn.outputStream, IO_BUFFER).use { out ->
+                    inp.copyTo(out, IO_BUFFER)
+                    out.flush()
+                }
+            }
+            val ok = conn.responseCode in 200..299
+            conn.disconnect()
+            ok
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Direct P2P upload from Z Fold 7 to Samsung Tab S9 (or vice versa) on port 53413. */
+    suspend fun uploadDirectToAndroidPeer(
+        context: Context,
+        targetIp: String,
+        targetPort: Int,
+        uri: Uri,
+        onProgress: (Int) -> Unit
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val name = resolveDisplayName(context, uri)
+            val totalSize = resolveFileSize(context, uri)
+            val url = "http://$targetIp:$targetPort/api/fs/upload?dir=Download/LEHA_AirLink&name=${URLEncoder.encode(name, "UTF-8")}"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                connectTimeout = 5000
+                readTimeout = 90000
+                setRequestProperty("Content-Type", "application/octet-stream")
+                if (totalSize >= 0) setFixedLengthStreamingMode(totalSize) else setChunkedStreamingMode(IO_BUFFER)
+            }
+            context.contentResolver.openInputStream(uri)?.use { rawIn ->
+                BufferedInputStream(rawIn, IO_BUFFER).use { inp ->
+                    BufferedOutputStream(conn.outputStream, IO_BUFFER).use { out ->
+                        val buf = ByteArray(IO_BUFFER)
+                        var sent = 0L
+                        var n: Int
+                        while (inp.read(buf).also { n = it } != -1) {
+                            out.write(buf, 0, n)
+                            sent += n
+                            if (totalSize > 0) onProgress(((sent * 100) / totalSize).toInt().coerceIn(0, 100))
+                        }
+                        out.flush()
+                    }
+                }
+            } ?: return@withContext Result.failure(IllegalStateException("Không đọc được tệp"))
+            val ok = conn.responseCode in 200..299
+            conn.disconnect()
+            if (ok) { onProgress(100); Result.success(name) } else Result.failure(RuntimeException("Peer rejected"))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /** Direct P2P MJPEG stream viewer for Phone <-> Tablet remote control (port 53413). */
+    suspend fun streamDirectAndroidMjpeg(
+        targetIp: String,
+        targetPort: Int,
+        isActive: () -> Boolean,
+        onFrame: (Bitmap) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val url = "http://$targetIp:$targetPort/api/remote/mjpeg"
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4000
+                readTimeout = 9000
+                useCaches = false
+            }
+            if (conn.responseCode !in 200..299) return@withContext
+            val inp = BufferedInputStream(conn.inputStream, 256 * 1024)
+            val decodeOpts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+
+            fun readAsciiLine(): String? {
+                val sb = StringBuilder(64)
+                while (true) {
+                    val b = inp.read()
+                    if (b == -1) return if (sb.isNotEmpty()) sb.toString() else null
+                    if (b == '\n'.code) {
+                        if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') sb.setLength(sb.length - 1)
+                        return sb.toString()
+                    }
+                    sb.append(b.toChar())
+                    if (sb.length > 4096) return sb.toString()
+                }
+            }
+
+            while (isActive()) {
+                var contentLen = -1
+                while (isActive()) {
+                    val line = readAsciiLine() ?: return@withContext
+                    if (line.isEmpty() && contentLen > 0) break
+                    if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                        contentLen = line.substringAfter(':').trim().toIntOrNull() ?: -1
+                    }
+                }
+                if (contentLen <= 0 || contentLen > 10 * 1024 * 1024) continue
+                val frameBytes = ByteArray(contentLen)
+                var offset = 0
+                while (offset < contentLen && isActive()) {
+                    val r = inp.read(frameBytes, offset, contentLen - offset)
+                    if (r == -1) return@withContext
+                    offset += r
+                }
+                if (offset == contentLen) {
+                    val bmp = BitmapFactory.decodeByteArray(frameBytes, 0, contentLen, decodeOpts)
+                    if (bmp != null) onFrame(bmp)
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    suspend fun sendDirectAndroidInput(targetIp: String, targetPort: Int, payload: JSONObject): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                val conn = (URL("http://$targetIp:$targetPort/api/remote/input").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 2500
+                    readTimeout = 3500
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val ok = conn.responseCode in 200..299
+                conn.disconnect()
+                ok
+            } catch (_: Exception) {
+                false
+            }
+        }
 
 }

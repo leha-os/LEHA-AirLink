@@ -28,7 +28,9 @@ from .chat import ChatManager
 from .config import ConfigManager
 from .discovery import PeerDiscovery
 from .events import EventBus
+from .extend_display import ExtendDisplayManager
 from .fs_explorer import PCFileExplorer, PhoneExplorerHub
+from .mesh import MeshDeviceRegistry, OfflineQueueManager
 from .mobile_server import MobileBridgeServer
 from .phone_mirror import PhoneMirrorManager
 from .pro_tools import ClipboardSyncHub, capture_pc_screenshot, get_host_telemetry, normalize_mac, send_wol_magic_packet
@@ -81,6 +83,9 @@ class LocalAPIServer:
         clipboard_hub: ClipboardSyncHub,
         tunnel: RemoteTunnelManager,
         mirror: PhoneMirrorManager,
+        mesh: MeshDeviceRegistry,
+        offline_queue: OfflineQueueManager,
+        extend_display: ExtendDisplayManager,
         web_dir: Path,
         on_shutdown: Callable[[], None],
         on_focus_window: Optional[Callable[[], None]] = None,
@@ -96,6 +101,9 @@ class LocalAPIServer:
         self._clipboard = clipboard_hub
         self._tunnel = tunnel
         self._mirror = mirror
+        self._mesh = mesh
+        self._offline = offline_queue
+        self._extend = extend_display
         self._web_dir = web_dir
         self._app_root = web_dir.parent
         self._on_shutdown = on_shutdown
@@ -230,6 +238,9 @@ class LocalAPIServer:
                             "mirror": api._mirror.get_state(),
                             "telemetry": get_host_telemetry(),
                             "wol_hosts": api._config.get("known_wol_hosts", []),
+                            "mesh_devices": api._mesh.list_devices(include_self=True),
+                            "offline_queue": api._offline.list_queue(),
+                            "extend": api._extend.get_status(),
                             "shared_items": api.pop_pending_shared_items(),
                         },
                     )
@@ -245,6 +256,8 @@ class LocalAPIServer:
                             "phone_fs_devices": api._phone_hub.list_devices(),
                             "clipboard": api._clipboard.list_items(),
                             "tunnel": api._tunnel.get_state(),
+                            "mesh_devices": api._mesh.list_devices(include_self=True),
+                            "offline_queue": api._offline.list_queue(),
                             "shared_items": api.pop_pending_shared_items(),
                         },
                     )
@@ -300,6 +313,44 @@ class LocalAPIServer:
                     self.send_header("Cache-Control", "private, max-age=300")
                     self.end_headers()
                     self.wfile.write(raw)
+                    return
+
+                if path == "/api/mesh/devices":
+                    self._send_json(200, {"ok": True, "devices": api._mesh.list_devices(include_self=True)})
+                    return
+
+                if path == "/api/offline/queue":
+                    self._send_json(200, {"ok": True, "items": api._offline.list_queue()})
+                    return
+
+                if path == "/api/extend/status":
+                    self._send_json(200, {"ok": True, "extend": api._extend.get_status()})
+                    return
+
+                if path == "/api/android-remote/mjpeg":
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    did = (qs.get("device_id") or [""])[0]
+                    dev = api._mesh.get_device(did)
+                    if not dev or not dev.get("ip"):
+                        self._send_json(404, {"ok": False, "error": "Device not found"})
+                        return
+                    port = int(dev.get("agent_port") or 53413)
+                    target_url = f"http://{dev['ip']}:{port}/api/remote/mjpeg"
+                    try:
+                        import urllib.request as _ur
+                        with _ur.urlopen(target_url, timeout=10) as upstream:
+                            self.send_response(200)
+                            self.send_header("Content-Type", upstream.headers.get("Content-Type", "multipart/x-mixed-replace; boundary=lehafrm"))
+                            self.send_header("Cache-Control", "no-store")
+                            self.end_headers()
+                            while True:
+                                chunk = upstream.read(32768)
+                                if not chunk:
+                                    break
+                                self.wfile.write(chunk)
+                                self.wfile.flush()
+                    except Exception:
+                        pass
                     return
 
                 if path == "/api/remote/stats":
@@ -549,6 +600,56 @@ class LocalAPIServer:
                         peers = api._discovery.scan_subnet()
                         agents = api._phone_hub.scan_subnet_for_agents()
                         self._send_json(200, {"ok": True, "peers": peers, "phone_fs_devices": agents})
+                        return
+
+                    if path == "/api/mesh/remove":
+                        devs = api._mesh.remove_device(body.get("device_id", ""))
+                        self._send_json(200, {"ok": True, "devices": devs})
+                        return
+
+                    if path == "/api/offline/enqueue":
+                        res = api._offline.enqueue_local_paths(
+                            target_device_id=body.get("target_device_id", ""),
+                            target_name=body.get("target_name", ""),
+                            paths=body.get("paths") or [],
+                        )
+                        self._send_json(200 if res.get("ok") else 400, res)
+                        return
+
+                    if path == "/api/offline/cancel":
+                        ok = api._offline.cancel_item(body.get("id", ""))
+                        self._send_json(200, {"ok": ok, "items": api._offline.list_queue()})
+                        return
+
+                    if path == "/api/extend/mode":
+                        ok, msg = api._extend.set_windows_projection(body.get("mode", "extend"))
+                        self._send_json(200 if ok else 400, {"ok": ok, "message": msg, "extend": api._extend.get_status()})
+                        return
+
+                    if path == "/api/extend/install-driver":
+                        ok, msg = api._extend.launch_virtual_display_installer()
+                        self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+                        return
+
+                    if path == "/api/android-remote/input":
+                        did = body.get("device_id", "")
+                        dev = api._mesh.get_device(did)
+                        if not dev or not dev.get("ip"):
+                            self._send_json(404, {"ok": False, "error": "Thiết bị không trực tuyến."})
+                            return
+                        port = int(dev.get("agent_port") or 53413)
+                        try:
+                            import urllib.request as _ur
+                            req = _ur.Request(
+                                f"http://{dev['ip']}:{port}/api/remote/input",
+                                data=json.dumps(body).encode("utf-8"),
+                                headers={"Content-Type": "application/json"},
+                                method="POST",
+                            )
+                            with _ur.urlopen(req, timeout=3) as resp:
+                                self._send_json(200, json.loads(resp.read().decode("utf-8")))
+                        except Exception as exc:
+                            self._send_json(502, {"ok": False, "error": str(exc)})
                         return
 
                     if path == "/api/wol/wake":

@@ -19,6 +19,8 @@ from .config import ConfigManager
 from .events import EventBus
 from .fs_explorer import PCFileExplorer, PhoneExplorerHub
 from .chat import ChatManager
+from .extend_display import ExtendDisplayManager
+from .mesh import MeshDeviceRegistry, OfflineQueueManager
 from .remote_stream import (
     QUALITY_PRESETS,
     capture_remote_frame_jpeg,
@@ -60,6 +62,9 @@ class MobileBridgeServer:
         phone_hub: PhoneExplorerHub,
         clipboard_hub: ClipboardSyncHub,
         chat: ChatManager,
+        mesh: MeshDeviceRegistry,
+        offline_queue: OfflineQueueManager,
+        extend_display: ExtendDisplayManager,
     ) -> None:
         self._config = config
         self._bus = bus
@@ -70,6 +75,9 @@ class MobileBridgeServer:
         self._phone_hub = phone_hub
         self._clipboard = clipboard_hub
         self._chat = chat
+        self._mesh = mesh
+        self._offline = offline_queue
+        self._extend = extend_display
         self._lock = threading.RLock()
         self._token = self._new_token()
         self._staged: Dict[str, Dict] = {}
@@ -336,6 +344,37 @@ class MobileBridgeServer:
                                 time.sleep(frame_interval - elapsed)
                     except (BrokenPipeError, ConnectionResetError, OSError):
                         pass
+                    return
+
+                if parsed.path == "/api/mesh/devices":
+                    if not self._authorize(query):
+                        return
+                    self._send_json(200, {"ok": True, "devices": bridge._mesh.list_devices(include_self=True)})
+                    return
+
+                if parsed.path == "/api/extend/status":
+                    if not self._authorize(query):
+                        return
+                    self._send_json(200, {"ok": True, "extend": bridge._extend.get_status()})
+                    return
+
+                if parsed.path == "/api/offline/inbox":
+                    if not self._authorize(query):
+                        return
+                    did = (query.get("device_id") or [""])[0]
+                    items = bridge._offline.list_inbox_for_device(did) if did else []
+                    self._send_json(200, {"ok": True, "items": items})
+                    return
+
+                if parsed.path.startswith("/api/offline/download/"):
+                    if not self._authorize(query):
+                        return
+                    iid = parsed.path.split("/")[-1]
+                    rec = bridge._offline.get_item_blob(iid)
+                    if not rec:
+                        self._send_json(404, {"ok": False, "error": "Offline file not found or already delivered."})
+                        return
+                    self._stream_file_with_range(Path(rec["blob_path"]), inline=False)
                     return
 
                 if parsed.path == "/api/chat":
@@ -702,6 +741,62 @@ class MobileBridgeServer:
                     self._send_json(200, {"ok": True})
                     return
 
+                if parsed.path == "/api/mesh/register":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    pid = body.get("device_id") or f"android-{self.client_address[0]}"
+                    name = body.get("name") or f"Android ({self.client_address[0]})"
+                    dtype = body.get("device_type") or ("tablet" if "tab" in name.lower() else "phone")
+                    port = int(body.get("port", 53413))
+                    screen_on = bool(body.get("remote_screen_active", False))
+                    rec = bridge._mesh.upsert_device(
+                        device_id=pid,
+                        name=name,
+                        device_type=dtype,
+                        ip=self.client_address[0],
+                        os_name=body.get("os", "Android"),
+                        agent_port=port,
+                        mac=body.get("mac", ""),
+                        online=True,
+                        remote_screen_active=screen_on,
+                    )
+                    if body.get("agent_active", False):
+                        bridge._phone_hub.register_native_agent(pid, name, self.client_address[0], port)
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "device": rec,
+                            "devices": bridge._mesh.list_devices(include_self=True),
+                            "inbox": bridge._offline.list_inbox_for_device(pid),
+                        },
+                    )
+                    return
+
+                if parsed.path == "/api/offline/enqueue":
+                    if not self._authorize(query):
+                        return
+                    target_id = (query.get("target_id") or [""])[0]
+                    target_name = urllib.parse.unquote((query.get("target_name") or [target_id])[0])
+                    sender_id = (query.get("sender_id") or [f"mob-{self.client_address[0]}"])[0]
+                    sender_name = urllib.parse.unquote((query.get("sender_name") or [self.client_address[0]])[0])
+                    fname = urllib.parse.unquote((query.get("name") or ["file.bin"])[0])
+                    total_len = int(self.headers.get("Content-Length", "0"))
+                    st_code, payload = bridge._offline.enqueue_stream(
+                        target_id, target_name, sender_id, sender_name, fname, self.rfile, total_len
+                    )
+                    self._send_json(st_code, payload)
+                    return
+
+                if parsed.path == "/api/offline/ack":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    ok = bridge._offline.mark_delivered(body.get("id", ""))
+                    self._send_json(200, {"ok": ok})
+                    return
+
                 if parsed.path == "/api/phone/register-agent":
                     if not self._authorize(query):
                         return
@@ -710,6 +805,17 @@ class MobileBridgeServer:
                     name = body.get("name") or f"Android ({self.client_address[0]})"
                     port = int(body.get("port", 53413))
                     bridge._phone_hub.register_native_agent(pid, name, self.client_address[0], port)
+                    dtype = body.get("device_type") or ("tablet" if "tab" in name.lower() else "phone")
+                    bridge._mesh.upsert_device(
+                        device_id=pid,
+                        name=name,
+                        device_type=dtype,
+                        ip=self.client_address[0],
+                        os_name="Android",
+                        agent_port=port,
+                        online=True,
+                        remote_screen_active=bool(body.get("remote_screen_active", False)),
+                    )
                     self._send_json(200, {"ok": True, "device_id": pid})
                     return
 

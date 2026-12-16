@@ -1,6 +1,9 @@
 package vn.leha.airlink
 
+import android.app.Activity
 import android.content.ClipData
+import android.media.projection.MediaProjectionManager
+import androidx.core.content.ContextCompat
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -25,6 +28,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -374,6 +378,13 @@ fun LehaAirLinkAppRoot() {
 
     // Phone Storage Server state
     var phoneServerOn by remember { mutableStateOf(PhoneFileServer.isRunning()) }
+    var screenCastingOn by remember { mutableStateOf(AndroidScreenCaster.isCasting()) }
+    var accessibilityOn by remember { mutableStateOf(LehaRemoteAccessibilityService.isEnabled()) }
+    var meshDevices by remember { mutableStateOf<List<MeshDeviceItem>>(emptyList()) }
+    var selectedTargetId by remember { mutableStateOf("__pc__") }
+    var localOfflineOutbox by remember { mutableStateOf(OfflineOutboxManager.list(context)) }
+    var activePeerRemote by remember { mutableStateOf<MeshDeviceItem?>(null) }
+    val processedOfflineIds = remember { HashSet<String>() }
 
     // Modals (Synchronized White Card Style)
     var showConnectModal by remember { mutableStateOf(false) }
@@ -411,7 +422,67 @@ fun LehaAirLinkAppRoot() {
         }
     }
 
+    fun downloadOfflineInboxBatch(items: List<OfflineInboxItem>) {
+        if (items.isEmpty() || bridgeUrl.isBlank()) return
+        val sem = Semaphore(3)
+        items.forEach { item ->
+            if (processedOfflineIds.add(item.id)) {
+                val uiTask = TransferTaskUi("off_${item.id}", item.filename, "down", 0, false)
+                tasks = listOf(uiTask) + tasks
+                scope.launch {
+                    sem.withPermit {
+                        val dlUrl = LanBridgeClient.buildOfflineDownloadUrl(bridgeUrl, item.id)
+                        val res = LanBridgeClient.downloadAndSaveToGallery(context, dlUrl, item.filename) { pct ->
+                            tasks = tasks.map { if (it.id == "off_${item.id}") it.copy(progress = pct) else it }
+                        }
+                        if (res.isSuccess) {
+                            LanBridgeClient.ackOfflineItem(bridgeUrl, item.id)
+                            val savedDest = res.getOrDefault(item.filename)
+                            tasks = tasks.map {
+                                if (it.id == "off_${item.id}") it.copy(progress = 100, done = true, destination = savedDest) else it
+                            }
+                            OfflineOutboxManager.showTransferNotification(
+                                context,
+                                "Đã tự động nhận tệp từ ${item.senderName}",
+                                "${item.filename} (${savedDest})"
+                            )
+                        } else {
+                            processedOfflineIds.remove(item.id)
+                            tasks = tasks.map {
+                                if (it.id == "off_${item.id}") it.copy(done = true, error = res.exceptionOrNull()?.message ?: "Lỗi tải") else it
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun flushLocalOutbox(url: String) {
+        val pending = OfflineOutboxManager.list(context)
+        localOfflineOutbox = pending
+        if (pending.isEmpty() || url.isBlank()) return
+        var sentCount = 0
+        for (item in pending) {
+            val ok = LanBridgeClient.uploadLocalFileToHub(context, url, item)
+            if (ok) {
+                OfflineOutboxManager.remove(context, item.id)
+                sentCount += 1
+            }
+        }
+        if (sentCount > 0) {
+            localOfflineOutbox = OfflineOutboxManager.list(context)
+            OfflineOutboxManager.showTransferNotification(
+                context,
+                "Đã tự động gửi tệp Offline",
+                "Hoàn tất chuyển $sentCount tệp đang chờ."
+            )
+        }
+    }
+
     suspend fun pollPcOnce(url: String) {
+        accessibilityOn = LehaRemoteAccessibilityService.isEnabled()
+        screenCastingOn = AndroidScreenCaster.isCasting()
         if (url.isBlank()) {
             isConnected = false
             return
@@ -432,6 +503,17 @@ fun LehaAirLinkAppRoot() {
                     pendingConfirmBatch = fresh
                 }
             }
+
+            // Sync 3-device Mesh & Auto-Pull Offline Inbox for this Phone/Tablet
+            LanBridgeClient.syncMeshAndInbox(context, url, phoneServerOn, screenCastingOn).onSuccess { (devs, inbox) ->
+                meshDevices = devs
+                if (inbox.isNotEmpty()) {
+                    downloadOfflineInboxBatch(inbox)
+                }
+            }
+
+            // Auto-flush any files queued locally while PC was turned off
+            flushLocalOutbox(url)
         } else {
             isConnected = false
         }
@@ -483,10 +565,14 @@ fun LehaAirLinkAppRoot() {
     }
 
     fun uploadUrisFast(uris: List<Uri>, targetPcDir: String? = null) {
-        if (bridgeUrl.isBlank()) {
+        val targetMesh = meshDevices.firstOrNull { it.deviceId == selectedTargetId }
+        val sendingToPeer = targetPcDir == null && targetMesh != null && targetMesh.deviceType != "pc"
+
+        if (!sendingToPeer && bridgeUrl.isBlank()) {
             showConnectModal = true
             return
         }
+
         val sem = Semaphore(3)
         scope.launch {
             uris.map { uri ->
@@ -495,16 +581,85 @@ fun LehaAirLinkAppRoot() {
                         val tid = "up_${System.nanoTime()}"
                         val name = LanBridgeClient.resolveDisplayName(context, uri)
                         tasks = listOf(TransferTaskUi(tid, name, "up", 0, false)) + tasks
+
+                        // Case A: Sending to another Android device in 3-device Mesh (e.g. Fold 7 -> Tab S9)
+                        if (sendingToPeer && targetMesh != null) {
+                            if (targetMesh.online && targetMesh.ip.isNotBlank()) {
+                                val directRes = LanBridgeClient.uploadDirectToAndroidPeer(context, targetMesh.ip, targetMesh.agentPort, uri) { pct ->
+                                    tasks = tasks.map { if (it.id == tid) it.copy(progress = pct) else it }
+                                }
+                                if (directRes.isSuccess) {
+                                    tasks = tasks.map { if (it.id == tid) it.copy(progress = 100, done = true, destination = targetMesh.name) else it }
+                                    return@withPermit
+                                }
+                            }
+                            // Target Android is Offline or unreachable directly -> queue via PC Hub Offline Queue (or Local Outbox if PC is also off)
+                            if (isConnected && bridgeUrl.isNotBlank()) {
+                                val qRes = LanBridgeClient.enqueueOfflineUriToHub(context, bridgeUrl, targetMesh.deviceId, targetMesh.name, uri) { pct ->
+                                    tasks = tasks.map { if (it.id == tid) it.copy(progress = pct) else it }
+                                }
+                                tasks = tasks.map {
+                                    if (it.id == tid) it.copy(
+                                        progress = 100,
+                                        done = true,
+                                        destination = "Hàng đợi Offline -> ${targetMesh.name}",
+                                        error = qRes.exceptionOrNull()?.message
+                                    ) else it
+                                }
+                            } else {
+                                val localRes = OfflineOutboxManager.enqueueUri(context, targetMesh.deviceId, targetMesh.name, uri)
+                                localOfflineOutbox = OfflineOutboxManager.list(context)
+                                tasks = tasks.map {
+                                    if (it.id == tid) it.copy(
+                                        progress = 100,
+                                        done = true,
+                                        destination = "Chờ gửi Offline -> ${targetMesh.name}",
+                                        error = localRes.exceptionOrNull()?.message
+                                    ) else it
+                                }
+                            }
+                            return@withPermit
+                        }
+
+                        // Case B: Sending to PC while PC is currently OFFLINE -> save into Local Android Outbox (auto-sends when PC boots up!)
+                        if (!isConnected && targetPcDir == null) {
+                            val localRes = OfflineOutboxManager.enqueueUri(context, "__pc__", pcName, uri)
+                            localOfflineOutbox = OfflineOutboxManager.list(context)
+                            tasks = tasks.map {
+                                if (it.id == tid) it.copy(
+                                    progress = 100,
+                                    done = true,
+                                    destination = "Chờ PC bật (tự gửi)",
+                                    error = localRes.exceptionOrNull()?.message
+                                ) else it
+                            }
+                            return@withPermit
+                        }
+
+                        // Case C: PC is Online -> direct high-speed upload
                         val res = LanBridgeClient.uploadUri(context, bridgeUrl, uri, targetPcDir) { pct ->
                             tasks = tasks.map { if (it.id == tid) it.copy(progress = pct) else it }
                         }
-                        tasks = tasks.map {
-                            if (it.id == tid) it.copy(
-                                progress = 100,
-                                done = true,
-                                destination = "Máy tính",
-                                error = res.exceptionOrNull()?.message
-                            ) else it
+                        if (res.isSuccess) {
+                            tasks = tasks.map {
+                                if (it.id == tid) it.copy(progress = 100, done = true, destination = pcName) else it
+                            }
+                        } else if (targetPcDir == null) {
+                            // Connection dropped mid-send -> automatically queue to Local Offline Outbox!
+                            val localRes = OfflineOutboxManager.enqueueUri(context, "__pc__", pcName, uri)
+                            localOfflineOutbox = OfflineOutboxManager.list(context)
+                            tasks = tasks.map {
+                                if (it.id == tid) it.copy(
+                                    progress = 100,
+                                    done = true,
+                                    destination = "Chờ PC bật (tự gửi)",
+                                    error = localRes.exceptionOrNull()?.message
+                                ) else it
+                            }
+                        } else {
+                            tasks = tasks.map {
+                                if (it.id == tid) it.copy(progress = 100, done = true, error = res.exceptionOrNull()?.message) else it
+                            }
                         }
                     }
                 }
@@ -523,6 +678,19 @@ fun LehaAirLinkAppRoot() {
     }
     val pcFolderUploadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty() && pcPath.isNotBlank()) uploadUrisFast(uris, pcPath)
+    }
+    val screenCastLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK && res.data != null) {
+            val svcIntent = Intent(context, ScreenCaptureService::class.java).apply {
+                action = ScreenCaptureService.ACTION_START
+                putExtra(ScreenCaptureService.EXTRA_CODE, res.resultCode)
+                putExtra(ScreenCaptureService.EXTRA_DATA, res.data)
+            }
+            ContextCompat.startForegroundService(context, svcIntent)
+            screenCastingOn = true
+            phoneServerOn = true
+            Toast.makeText(context, "Đang chia sẻ màn hình thiết bị này", Toast.LENGTH_SHORT).show()
+        }
     }
 
     Scaffold(
@@ -656,7 +824,95 @@ fun LehaAirLinkAppRoot() {
                     ) {
                         item {
                             LehaCard {
-                                SectionHeader("Gửi dữ liệu sang máy tính")
+                                SectionHeader("Thiết bị đồng bộ (chọn đích gửi)")
+                                Spacer(Modifier.height(10.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    // Always show paired PC node (works Online OR Offline!)
+                                    item {
+                                        val sel = selectedTargetId == "__pc__"
+                                        Surface(
+                                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { selectedTargetId = "__pc__" },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (sel) ColorTeal else ColorCard,
+                                            border = BorderStroke(1.dp, if (sel) ColorTeal else ColorBorder)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(Icons.Outlined.Laptop, contentDescription = null, tint = if (sel) Color.White else ColorTeal, modifier = Modifier.size(16.dp))
+                                                Column {
+                                                    Text(pcName, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (sel) Color.White else ColorTextPrimary, maxLines = 1)
+                                                    Text(if (isConnected) "Online" else "Offline (tự gửi khi bật)", fontSize = 10.5.sp, color = if (sel) Color(0xFFD9F2EE) else ColorTextSecondary)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    items(meshDevices.filter { it.deviceType != "pc" }, key = { it.deviceId }) { dev ->
+                                        val sel = selectedTargetId == dev.deviceId
+                                        Surface(
+                                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { selectedTargetId = dev.deviceId },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (sel) ColorTeal else ColorCard,
+                                            border = BorderStroke(1.dp, if (sel) ColorTeal else ColorBorder)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    if (dev.deviceType == "tablet") Icons.Outlined.TabletAndroid else Icons.Outlined.Smartphone,
+                                                    contentDescription = null,
+                                                    tint = if (sel) Color.White else ColorTeal,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Column {
+                                                    Text(dev.name, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (sel) Color.White else ColorTextPrimary, maxLines = 1)
+                                                    Text(if (dev.online) "Online" else "Offline (tự gửi)", fontSize = 10.5.sp, color = if (sel) Color(0xFFD9F2EE) else ColorTextSecondary)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (localOfflineOutbox.isNotEmpty()) {
+                            item {
+                                LehaCard {
+                                    SectionHeader("Hàng đợi Offline (${localOfflineOutbox.size} tệp đang chờ máy bật)")
+                                    Spacer(Modifier.height(8.dp))
+                                    localOfflineOutbox.forEach { it ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(it.fileName, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ColorTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("Đích: ${it.targetName} · ${formatFileSize(it.size)}", fontSize = 11.5.sp, color = ColorTextSecondary)
+                                            }
+                                            Text(
+                                                "Hủy",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = ColorDanger,
+                                                modifier = Modifier.clickable {
+                                                    OfflineOutboxManager.remove(context, it.id)
+                                                    localOfflineOutbox = OfflineOutboxManager.list(context)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            LehaCard {
+                                SectionHeader("Gửi dữ liệu nhanh")
                                 Spacer(Modifier.height(12.dp))
                                 // Mint dashed drop/pick zone matching Desktop EXE
                                 Box(
@@ -1037,6 +1293,23 @@ fun LehaAirLinkAppRoot() {
                                         else showFullscreenRemote = true
                                     }
                                 )
+                                Spacer(Modifier.height(8.dp))
+                                LehaSecondaryButton(
+                                    text = "Màn hình phụ (Extend Screen cho Tab/Fold)",
+                                    icon = Icons.Outlined.Monitor,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        if (bridgeUrl.isBlank()) {
+                                            showConnectModal = true
+                                        } else {
+                                            val extIntent = Intent(context, ExtendScreenActivity::class.java).apply {
+                                                putExtra(ExtendScreenActivity.EXTRA_BRIDGE_URL, bridgeUrl)
+                                                putExtra(ExtendScreenActivity.EXTRA_MONITOR_ID, 1)
+                                            }
+                                            context.startActivity(extIntent)
+                                        }
+                                    }
+                                )
                                 Spacer(Modifier.height(10.dp))
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf("fast" to "Siêu mượt", "balanced" to "Cân bằng", "hd" to "Rõ nét", "ultra" to "Siêu nét").forEach { (k, lbl) ->
@@ -1206,6 +1479,54 @@ fun LehaAirLinkAppRoot() {
                                     }
                                     LehaSecondaryButton("Ctrl+V", modifier = Modifier.weight(1f)) {
                                         scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "key").put("key", "ctrl_v")) }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2B. Direct Remote Control for Paired Tab S9 / Z Fold 7
+                        if (meshDevices.any { it.deviceType != "pc" }) {
+                            item {
+                                LehaCard {
+                                    SectionHeader("Điều khiển thiết bị Android khác (Tab/Fold)")
+                                    Spacer(Modifier.height(10.dp))
+                                    meshDevices.filter { it.deviceType != "pc" }.forEach { peer ->
+                                        Surface(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = ColorBg,
+                                            border = BorderStroke(1.dp, ColorBorder)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(peer.name, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = ColorTextPrimary)
+                                                    Text(
+                                                        when {
+                                                            !peer.online -> "Đang ngoại tuyến"
+                                                            peer.remoteScreenActive -> "Đang chia sẻ màn hình"
+                                                            else -> "Online (bật Chia sẻ màn hình trên máy kia để xem)"
+                                                        },
+                                                        fontSize = 11.5.sp,
+                                                        color = if (peer.remoteScreenActive) ColorTeal else ColorTextSecondary
+                                                    )
+                                                }
+                                                LehaCompactOutlineButton(
+                                                    text = "Điều khiển",
+                                                    icon = Icons.Outlined.CastConnected,
+                                                    onClick = {
+                                                        if (peer.online && peer.ip.isNotBlank()) {
+                                                            activePeerRemote = peer
+                                                        } else {
+                                                            Toast.makeText(context, "${peer.name} chưa trực tuyến.", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1435,6 +1756,46 @@ fun LehaAirLinkAppRoot() {
                         }
 
                         LehaCard {
+                            SectionHeader("Chia sẻ màn hình thiết bị này (cho PC/Tab/Fold điều khiển)")
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Cho phép các thiết bị còn lại xem và chạm điều khiển trực tiếp màn hình thiết bị này qua WiFi.",
+                                fontSize = 13.sp,
+                                color = ColorTextSecondary
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            if (screenCastingOn) {
+                                LehaSecondaryButton(
+                                    text = "Đang chia sẻ màn hình (Nhấn để tắt)",
+                                    icon = Icons.Outlined.StopScreenShare,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    isDanger = true
+                                ) {
+                                    context.startService(Intent(context, ScreenCaptureService::class.java).apply { action = ScreenCaptureService.ACTION_STOP })
+                                    AndroidScreenCaster.stop()
+                                    screenCastingOn = false
+                                }
+                            } else {
+                                LehaPrimaryButton(
+                                    text = "Bật chia sẻ màn hình thiết bị",
+                                    icon = Icons.Outlined.ScreenShare,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                    screenCastLauncher.launch(mgr.createScreenCaptureIntent())
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            LehaSecondaryButton(
+                                text = if (accessibilityOn) "Quyền chạm điều khiển từ xa: Đã bật" else "Bật quyền chạm điều khiển từ xa (Trợ năng)",
+                                icon = Icons.Outlined.TouchApp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            }
+                        }
+
+                        LehaCard {
                             SectionHeader("Kết nối máy tính")
                             Spacer(Modifier.height(10.dp))
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1451,6 +1812,13 @@ fun LehaAirLinkAppRoot() {
                 }
             }
         }
+    }
+
+    activePeerRemote?.let { peer ->
+        PeerAndroidRemoteDialog(
+            peer = peer,
+            onClose = { activePeerRemote = null }
+        )
     }
 
     if (showFullscreenRemote && bridgeUrl.isNotBlank()) {

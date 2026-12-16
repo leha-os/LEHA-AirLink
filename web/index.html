@@ -166,6 +166,15 @@
           </div>
           <div id="lanTransferList" class="transfer-stack"></div>
         </div>
+
+        <!-- Offline Store-and-Forward Outbox Queue -->
+        <div id="offlineQueuePanel" class="panel hidden">
+          <div class="panel-head">
+            <span class="kicker">HÀNG ĐỢI GỬI OFFLINE (TỰ GIAO KHI MÁY BẬT)</span>
+            <span id="offlineQueueCount" class="pill-teal">0 tệp chờ</span>
+          </div>
+          <div id="offlineQueueList" class="transfer-stack"></div>
+        </div>
       </section>
 
       <!-- VIEW 2: MOBILE QR BRIDGE -->
@@ -352,6 +361,15 @@
             <button id="mirrorStopAllBtn" class="btn btn-ghost btn-sm">Đóng cửa sổ chiếu</button>
           </div>
         </header>
+
+        <!-- Direct WiFi Screen Share from Z Fold/Tab S9 (No ADB Needed) -->
+        <div class="panel">
+          <div class="panel-head">
+            <span class="kicker">MÀN HÌNH ĐIỆN THOẠI/MÁY TÍNH BẢNG ĐANG CHIA SẺ QUA WIFI</span>
+            <span class="pill-muted">Không cần cáp USB/ADB</span>
+          </div>
+          <div id="meshRemoteAndroidList" class="device-tabs"></div>
+        </div>
 
         <div class="bento-lan">
           <!-- Left: Engine Setup, Device List & Mirror Options -->
@@ -581,6 +599,22 @@
                   <div class="row-sub">Bật để Remote PC thao tác được Task Manager và các cửa sổ chạy quyền Admin</div>
                 </div>
                 <button id="elevateAdminBtn" class="btn btn-outline btn-sm">Chạy quyền Admin</button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <span class="kicker">MÀN HÌNH PHỤ MỞ RỘNG (EXTEND SCREEN CHO TAB S9/FOLD)</span>
+                <span id="extendMonitorBadge" class="pill-muted">1 màn hình</span>
+              </div>
+              <div id="extendMonitorsInfo" class="row-sub" style="margin-bottom:10px;">
+                Biến máy tính bảng thành màn hình mở rộng độc lập cho laptop.
+              </div>
+              <div class="btn-row" style="flex-wrap:wrap;">
+                <button class="btn btn-primary btn-sm" data-extend-mode="extend">Mở rộng (Extend)</button>
+                <button class="btn btn-outline btn-sm" data-extend-mode="clone">Nhân đôi (Clone)</button>
+                <button class="btn btn-outline btn-sm" data-extend-mode="internal">Chỉ màn hình PC</button>
+                <button id="installVirtualDisplayBtn" class="btn btn-soft btn-sm">Cài màn hình ảo thứ 2</button>
               </div>
             </div>
 
@@ -867,6 +901,25 @@
         </div>
       </div>
       <div id="filePreviewBody" class="preview-stage"></div>
+    </div>
+  </div>
+
+
+  <!-- Direct Android Remote Control Modal (Zero-Cable WiFi) -->
+  <div id="androidRemoteModal" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="dialog preview-dialog">
+      <div class="dialog-head">
+        <div id="androidRemoteTitle" class="dialog-title">Điều khiển thiết bị Android</div>
+        <div class="btn-row">
+          <button class="btn btn-outline btn-sm" data-ar-key="back">Quay lại</button>
+          <button class="btn btn-outline btn-sm" data-ar-key="home">Trang chủ</button>
+          <button class="btn btn-outline btn-sm" data-ar-key="recents">Đa nhiệm</button>
+          <button class="close-x" id="androidRemoteCloseBtn">&times;</button>
+        </div>
+      </div>
+      <div class="preview-stage" style="background:#0a0f14;">
+        <img id="androidRemoteImg" alt="Android Screen" style="max-width:100%;max-height:72vh;cursor:crosshair;border-radius:8px;user-select:none;" />
+      </div>
     </div>
   </div>
 
