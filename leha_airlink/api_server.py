@@ -32,6 +32,7 @@ from .fs_explorer import PCFileExplorer, PhoneExplorerHub
 from .mobile_server import MobileBridgeServer
 from .phone_mirror import PhoneMirrorManager
 from .pro_tools import ClipboardSyncHub, capture_pc_screenshot, get_host_telemetry, normalize_mac, send_wol_magic_packet
+from .remote_stream import is_windows_admin, relaunch_as_admin
 from .tunnel import RemoteTunnelManager
 from .protocol import CHUNK_SIZE
 from .transfer import TransferEngine
@@ -138,6 +139,7 @@ class LocalAPIServer:
             "local_ui": {"port": self._port, "active": True},
             "firewall_open": check_windows_firewall_status(),
             "windows_share_installed": check_windows_share_menu_status(),
+            "is_admin": is_windows_admin(),
             "system": get_system_info(),
         }
 
@@ -667,6 +669,13 @@ class LocalAPIServer:
                                 "installed": check_windows_share_menu_status(),
                             },
                         )
+                        return
+
+                    if path == "/api/system/elevate-admin":
+                        ok, msg = relaunch_as_admin(api._app_root)
+                        self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+                        if ok and not is_windows_admin():
+                            threading.Timer(0.4, api._on_shutdown).start()
                         return
 
                     if path == "/api/system/open-firewall":

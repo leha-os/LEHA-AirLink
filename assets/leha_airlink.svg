@@ -1,21 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
   <defs>
-    <linearGradient id="lehaBg" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0f172a"/>
-      <stop offset="55%" stop-color="#0f3d4c"/>
-      <stop offset="100%" stop-color="#0d9488"/>
+    <linearGradient id="lehaBg" x1="10" y1="6" x2="118" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#062E2B"/>
+      <stop offset="52%" stop-color="#0B4F4A"/>
+      <stop offset="100%" stop-color="#0F766E"/>
     </linearGradient>
     <linearGradient id="lehaAccent" x1="34" y1="28" x2="96" y2="96" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5eead4"/>
-      <stop offset="100%" stop-color="#38bdf8"/>
+      <stop offset="0%" stop-color="#5EEAD4"/>
+      <stop offset="100%" stop-color="#2DD4BF"/>
     </linearGradient>
   </defs>
   <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#lehaBg)"/>
-  <rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.14" stroke-width="3"/>
-  <!-- Stylized geometric L-frame -->
+  <rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/>
   <path d="M36 32C36 28.686 38.686 26 42 26H48C51.314 26 54 28.686 54 32V78H86C89.314 78 92 80.686 92 84V90C92 93.314 89.314 96 86 96H42C38.686 96 36 93.314 36 90V32Z" fill="#ffffff"/>
-  <!-- AirLink wireless pulse waves in upper-right quadrant -->
   <path d="M66 58C72.627 58 78 63.373 78 70" stroke="url(#lehaAccent)" stroke-width="7.5" stroke-linecap="round"/>
-  <path d="M66 42C81.464 42 94 54.536 94 70" stroke="url(#lehaAccent)" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.88"/>
-  <circle cx="67" cy="69" r="5.5" fill="#2dd4bf"/>
+  <path d="M66 42C81.464 42 94 54.536 94 70" stroke="url(#lehaAccent)" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.9"/>
+  <circle cx="67" cy="69" r="5.5" fill="#2DD4BF"/>
 </svg>

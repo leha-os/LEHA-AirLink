@@ -18,6 +18,14 @@ from . import PORT_MOBILE_HTTP
 from .config import ConfigManager
 from .events import EventBus
 from .fs_explorer import PCFileExplorer, PhoneExplorerHub
+from .chat import ChatManager
+from .remote_stream import (
+    QUALITY_PRESETS,
+    capture_remote_frame_jpeg,
+    is_windows_admin,
+    list_monitors,
+    resolve_preset_fps,
+)
 from .pro_tools import (
     ClipboardSyncHub,
     capture_pc_screen_jpeg,
@@ -51,6 +59,7 @@ class MobileBridgeServer:
         pc_explorer: PCFileExplorer,
         phone_hub: PhoneExplorerHub,
         clipboard_hub: ClipboardSyncHub,
+        chat: ChatManager,
     ) -> None:
         self._config = config
         self._bus = bus
@@ -60,6 +69,7 @@ class MobileBridgeServer:
         self._pc_explorer = pc_explorer
         self._phone_hub = phone_hub
         self._clipboard = clipboard_hub
+        self._chat = chat
         self._lock = threading.RLock()
         self._token = self._new_token()
         self._staged: Dict[str, Dict] = {}
@@ -244,15 +254,38 @@ class MobileBridgeServer:
                     return
 
                 # --- Phone -> PC File Explorer Endpoints ---
+                if parsed.path == "/api/remote/monitors":
+                    if not self._authorize(query):
+                        return
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "monitors": list_monitors(),
+                            "presets": QUALITY_PRESETS,
+                            "is_admin": is_windows_admin(),
+                        },
+                    )
+                    return
+
                 if parsed.path == "/api/remote/screen":
                     if not self._authorize(query):
                         return
                     if not bridge._config.get("remote_full_control", True):
                         self._send_json(403, {"ok": False, "error": "Remote PC đang tắt."})
                         return
-                    w = int((query.get("w") or ["1280"])[0])
-                    q = int((query.get("q") or ["58"])[0])
-                    jpg = capture_pc_screen_jpeg(max_width=w, quality=q)
+                    preset = (query.get("preset") or ["balanced"])[0]
+                    mon_id = int((query.get("monitor") or ["0"])[0])
+                    w = int(query["w"][0]) if "w" in query else None
+                    q = int(query["q"][0]) if "q" in query else None
+                    cursor = (query.get("cursor") or ["1"])[0] != "0"
+                    jpg = capture_remote_frame_jpeg(
+                        preset=preset,
+                        monitor_id=mon_id,
+                        max_width=w,
+                        quality=q,
+                        draw_cursor=cursor,
+                    )
                     if not jpg:
                         self._send_json(503, {"ok": False, "error": "Không chụp được màn hình PC."})
                         return
@@ -262,6 +295,54 @@ class MobileBridgeServer:
                     self.send_header("Cache-Control", "no-store")
                     self.end_headers()
                     self.wfile.write(jpg)
+                    return
+
+                if parsed.path == "/api/remote/mjpeg":
+                    if not self._authorize(query):
+                        return
+                    if not bridge._config.get("remote_full_control", True):
+                        self._send_json(403, {"ok": False, "error": "Remote PC đang tắt."})
+                        return
+                    preset = (query.get("preset") or ["balanced"])[0]
+                    mon_id = int((query.get("monitor") or ["0"])[0])
+                    cursor = (query.get("cursor") or ["1"])[0] != "0"
+                    fps = max(4, min(30, int((query.get("fps") or [str(resolve_preset_fps(preset))])[0])))
+                    frame_interval = 1.0 / float(fps)
+
+                    self.send_response(200)
+                    self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=lehafrm")
+                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                    self.send_header("Pragma", "no-cache")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    try:
+                        while bridge._running and bridge._config.get("remote_full_control", True):
+                            t0 = time.monotonic()
+                            jpg = capture_remote_frame_jpeg(
+                                preset=preset,
+                                monitor_id=mon_id,
+                                draw_cursor=cursor,
+                            )
+                            if jpg:
+                                header = (
+                                    b"--lehafrm\r\n"
+                                    b"Content-Type: image/jpeg\r\n"
+                                    + f"Content-Length: {len(jpg)}\r\n\r\n".encode("ascii")
+                                )
+                                self.wfile.write(header + jpg + b"\r\n")
+                                self.wfile.flush()
+                            elapsed = time.monotonic() - t0
+                            if elapsed < frame_interval:
+                                time.sleep(frame_interval - elapsed)
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        pass
+                    return
+
+                if parsed.path == "/api/chat":
+                    if not self._authorize(query):
+                        return
+                    msgs = bridge._chat.get_lan_channels().get("__lan_room__", [])
+                    self._send_json(200, {"ok": True, "messages": msgs[-80:]})
                     return
 
                 if parsed.path == "/api/remote/stats":
@@ -486,6 +567,29 @@ class MobileBridgeServer:
                         self._send_json(400, {"ok": False, "error": "Target PC folder is invalid."})
                         return
                     self._handle_upload(query, target_pc_dir=validated, skip_auth=True)
+                    return
+
+                if parsed.path == "/api/chat":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    txt = (body.get("text") or "").strip()
+                    if not txt:
+                        self._send_json(400, {"ok": False, "error": "Tin nhắn trống."})
+                        return
+                    ua_label = bridge._detect_device_label(self.headers.get("User-Agent", ""))
+                    bridge._chat.handle_incoming_group_chat(
+                        {
+                            "msg_id": uuid.uuid4().hex,
+                            "device_id": f"mob-{self.client_address[0]}",
+                            "sender_name": f"{ua_label} ({self.client_address[0]})",
+                            "text": txt,
+                            "timestamp": time.time(),
+                            "pin_digest": "",
+                        }
+                    )
+                    msgs = bridge._chat.get_lan_channels().get("__lan_room__", [])
+                    self._send_json(200, {"ok": True, "messages": msgs[-80:]})
                     return
 
                 if parsed.path == "/api/clipboard":

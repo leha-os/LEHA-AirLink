@@ -47,6 +47,21 @@ data class PcEntryItem(
     val category: String
 )
 
+
+data class MonitorInfo(
+    val id: Int,
+    val name: String,
+    val width: Int,
+    val height: Int
+)
+
+data class ChatMsgItem(
+    val id: String,
+    val senderName: String,
+    val text: String,
+    val incoming: Boolean
+)
+
 data class ClipboardEntryItem(
     val id: String,
     val text: String,
@@ -588,4 +603,158 @@ object LanBridgeClient {
             Result.failure(ex)
         }
     }
+
+    suspend fun fetchMonitors(bridgeUrl: String): Pair<Boolean, List<MonitorInfo>> = withContext(Dispatchers.IO) {
+        try {
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext false to emptyList()
+            val url = "$base/api/remote/monitors?t=${URLEncoder.encode(token, "UTF-8")}"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4000
+                readTimeout = 6000
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            val obj = JSONObject(body)
+            val isAdmin = obj.optBoolean("is_admin", false)
+            val arr = obj.optJSONArray("monitors") ?: JSONArray()
+            val list = ArrayList<MonitorInfo>()
+            for (i in 0 until arr.length()) {
+                val m = arr.getJSONObject(i)
+                list.add(MonitorInfo(m.optInt("id", 0), m.optString("name", "Màn hình ${i + 1}"), m.optInt("width", 1920), m.optInt("height", 1080)))
+            }
+            isAdmin to list
+        } catch (_: Exception) {
+            false to emptyList()
+        }
+    }
+
+    /**
+     * Persistent MJPEG stream reader over a single HTTP connection for low-latency 15-25 FPS remote desktop.
+     */
+    suspend fun streamMjpegFrames(
+        bridgeUrl: String,
+        preset: String,
+        monitorId: Int,
+        isActive: () -> Boolean,
+        onFrame: (Bitmap) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext
+        val url = "$base/api/remote/mjpeg?t=${URLEncoder.encode(token, "UTF-8")}&preset=${URLEncoder.encode(preset, "UTF-8")}&monitor=$monitorId&cursor=1"
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 10000
+                useCaches = false
+                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.0.0")
+            }
+            if (conn.responseCode !in 200..299) return@withContext
+            val inp = BufferedInputStream(conn.inputStream, 256 * 1024)
+            val decodeOpts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+
+            fun readAsciiLine(): String? {
+                val sb = StringBuilder(64)
+                while (true) {
+                    val b = inp.read()
+                    if (b == -1) return if (sb.isNotEmpty()) sb.toString() else null
+                    if (b == '\n'.code) {
+                        if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') sb.setLength(sb.length - 1)
+                        return sb.toString()
+                    }
+                    sb.append(b.toChar())
+                    if (sb.length > 4096) return sb.toString()
+                }
+            }
+
+            while (isActive()) {
+                // Find Content-Length header in multipart boundary section
+                var contentLen = -1
+                while (isActive()) {
+                    val line = readAsciiLine() ?: return@withContext
+                    if (line.isEmpty() && contentLen > 0) break
+                    if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                        contentLen = line.substringAfter(':').trim().toIntOrNull() ?: -1
+                    }
+                }
+                if (contentLen <= 0 || contentLen > 12 * 1024 * 1024) continue
+                val frameBytes = ByteArray(contentLen)
+                var offset = 0
+                while (offset < contentLen && isActive()) {
+                    val r = inp.read(frameBytes, offset, contentLen - offset)
+                    if (r == -1) return@withContext
+                    offset += r
+                }
+                if (offset == contentLen) {
+                    val bmp = BitmapFactory.decodeByteArray(frameBytes, 0, contentLen, decodeOpts)
+                    if (bmp != null) onFrame(bmp)
+                }
+            }
+        } catch (_: Exception) {
+            // Reconnect handled by caller loop
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    suspend fun fetchRemoteChat(bridgeUrl: String): List<ChatMsgItem> = withContext(Dispatchers.IO) {
+        try {
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext emptyList()
+            val url = "$base/api/chat?t=${URLEncoder.encode(token, "UTF-8")}"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 4000; readTimeout = 6000 }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            val arr = JSONObject(body).optJSONArray("messages") ?: JSONArray()
+            val list = ArrayList<ChatMsgItem>()
+            for (i in 0 until arr.length()) {
+                val m = arr.getJSONObject(i)
+                list.add(
+                    ChatMsgItem(
+                        id = m.optString("id", "$i"),
+                        senderName = m.optString("sender_name", "PC"),
+                        text = m.optString("text", ""),
+                        incoming = m.optBoolean("incoming", false)
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun sendRemoteChat(bridgeUrl: String, text: String): List<ChatMsgItem> = withContext(Dispatchers.IO) {
+        try {
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext emptyList()
+            val url = "$base/api/chat?t=${URLEncoder.encode(token, "UTF-8")}"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 4000
+                readTimeout = 6000
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.use { it.write(JSONObject().put("text", text).toString().toByteArray(Charsets.UTF_8)) }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            val arr = JSONObject(body).optJSONArray("messages") ?: JSONArray()
+            val list = ArrayList<ChatMsgItem>()
+            for (i in 0 until arr.length()) {
+                val m = arr.getJSONObject(i)
+                list.add(
+                    ChatMsgItem(
+                        id = m.optString("id", "$i"),
+                        senderName = m.optString("sender_name", "PC"),
+                        text = m.optString("text", ""),
+                        incoming = m.optBoolean("incoming", false)
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
 }

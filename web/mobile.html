@@ -8,21 +8,21 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/logo.png" />
   <link rel="apple-touch-icon" href="/logo.png" />
   <link rel="manifest" href="/manifest.json?t=__TOKEN__" />
-  <meta name="theme-color" content="#0d9488" />
+  <meta name="theme-color" content="#0f766e" />
   <style>
     :root {
-      --bg: #f5f7f6;
+      --bg: #f2f5f4;
       --card: #ffffff;
       --sub: #f8fafc;
-      --ink: #101d2a;
-      --muted: #6b7a80;
-      --border: #e9eceb;
-      --brand: #4e9a8a;
-      --brand-2: #0284c7;
-      --brand-soft: #eaf5f0;
-      --brand-border: #8cc0b2;
-      --grad: #4e9a8a;
-      --ok: #5cb98a;
+      --ink: #0f172a;
+      --muted: #475569;
+      --border: #dfe7e5;
+      --brand: #0f766e;
+      --brand-2: #115e59;
+      --brand-soft: #e6f4f1;
+      --brand-border: #0f766e;
+      --grad: #0f766e;
+      --ok: #0d9488;
       --danger: #e11d48;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -284,7 +284,7 @@
 <body>
   <div class="wrap">
     <div class="hero">
-      <svg class="hero-logo" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LEHA AirLink Logo"><defs><linearGradient id="lehaBg_mob" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0f172a"/><stop offset="55%" stop-color="#0f3d4c"/><stop offset="100%" stop-color="#0d9488"/></linearGradient><linearGradient id="lehaAc_mob" x1="34" y1="28" x2="96" y2="96" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5eead4"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect x="4" y="4" width="120" height="120" rx="28" fill="url(#lehaBg_mob)"/><rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/><path d="M36 32C36 28.686 38.686 26 42 26H48C51.314 26 54 28.686 54 32V78H86C89.314 78 92 80.686 92 84V90C92 93.314 89.314 96 86 96H42C38.686 96 36 93.314 36 90V32Z" fill="#ffffff"/><path d="M66 58C72.627 58 78 63.373 78 70" stroke="url(#lehaAc_mob)" stroke-width="7.5" stroke-linecap="round"/><path d="M66 42C81.464 42 94 54.536 94 70" stroke="url(#lehaAc_mob)" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.88"/><circle cx="67" cy="69" r="5.5" fill="#2dd4bf"/></svg>
+      <svg class="hero-logo" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LEHA AirLink Logo"><defs><linearGradient id="lehaBg_mob" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#062e2b"/><stop offset="55%" stop-color="#0b4f4a"/><stop offset="100%" stop-color="#0f766e"/></linearGradient><linearGradient id="lehaAc_mob" x1="34" y1="28" x2="96" y2="96" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5eead4"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect x="4" y="4" width="120" height="120" rx="28" fill="url(#lehaBg_mob)"/><rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/><path d="M36 32C36 28.686 38.686 26 42 26H48C51.314 26 54 28.686 54 32V78H86C89.314 78 92 80.686 92 84V90C92 93.314 89.314 96 86 96H42C38.686 96 36 93.314 36 90V32Z" fill="#ffffff"/><path d="M66 58C72.627 58 78 63.373 78 70" stroke="url(#lehaAc_mob)" stroke-width="7.5" stroke-linecap="round"/><path d="M66 42C81.464 42 94 54.536 94 70" stroke="url(#lehaAc_mob)" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.88"/><circle cx="67" cy="69" r="5.5" fill="#2dd4bf"/></svg>
       <div>
         <h1>LEHA AirLink Mobile</h1>
         <p>Đang liên kết với máy tính: <strong>__PC_NAME__</strong></p>
@@ -343,31 +343,84 @@
   </div>
 
 
-    <!-- PANE 5: 2-WAY CLIPBOARD SYNC & REMOTE PC CONTROLS -->
+    <!-- PANE 5: PRO REMOTE PC (MJPEG STREAM, FULLSCREEN, TOUCH, CHAT, CLIPBOARD, WOL) -->
     <div id="paneTools" class="card hidden">
-      <div class="section-tag">ĐỒNG BỘ CLIPBOARD 2 CHIỀU (ĐT ⇄ PC)</div>
       <div class="row">
-        <input type="text" id="mobClipInput" class="search-in" placeholder="Nhập hoặc dán text, link, OTP gửi sang PC..." />
+        <span class="section-tag">REMOTE PC TOÀN QUYỀN</span>
+        <div class="row-wrap">
+          <button class="btn btn-primary btn-sm" id="mobRemoteToggleBtn">Mở màn hình PC</button>
+          <button class="btn btn-outline btn-sm hidden" id="mobRemoteFullBtn">Phóng to</button>
+        </div>
+      </div>
+
+      <div id="mobRemoteStage" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="row-wrap">
+          <select id="mobQualitySel" class="search-in" style="width:auto;flex:1;padding:6px 8px;font-size:12px;">
+            <option value="fast">Siêu mượt (Nhanh)</option>
+            <option value="balanced" selected>Cân bằng</option>
+            <option value="hd">Rõ nét HD</option>
+            <option value="ultra">Siêu nét Full HD</option>
+          </select>
+          <select id="mobMonitorSel" class="search-in" style="width:auto;flex:1;padding:6px 8px;font-size:12px;">
+            <option value="0">Màn hình 1</option>
+          </select>
+          <select id="mobZoomSel" class="search-in" style="width:auto;padding:6px 8px;font-size:12px;">
+            <option value="1">100%</option>
+            <option value="1.5">150%</option>
+            <option value="2">200%</option>
+            <option value="3">300%</option>
+          </select>
+        </div>
+
+        <div id="mobScreenScroll" style="width:100%;max-height:56vh;overflow:auto;background:#090d14;border-radius:12px;border:1px solid var(--border);position:relative;touch-action:pan-x pan-y;">
+          <img id="mobScreenImg" alt="PC Screen" style="display:block;width:100%;height:auto;user-select:none;-webkit-user-drag:none;" />
+        </div>
+
+        <div class="row-wrap">
+          <button class="btn btn-outline btn-sm" data-minput="left_click">Chuột trái</button>
+          <button class="btn btn-outline btn-sm" data-minput="right_click">Chuột phải</button>
+          <button class="btn btn-outline btn-sm" data-minput="double_click">Nhấn đúp</button>
+          <button class="btn btn-outline btn-sm" data-mkey="alt_tab">Alt+Tab</button>
+          <button class="btn btn-outline btn-sm" data-mkey="esc">Esc</button>
+          <button class="btn btn-outline btn-sm" data-mkey="win">Win</button>
+        </div>
+
+        <div class="row">
+          <input type="text" id="mobRemoteTypeIn" class="search-in" placeholder="Gõ chữ tiếng Việt trực tiếp lên PC..." />
+          <button class="btn btn-primary btn-sm" id="mobRemoteTypeBtn">Gửi</button>
+        </div>
+      </div>
+
+      <div class="section-tag" style="margin-top:6px;">CHAT TRỰC TIẾP VỚI PC</div>
+      <div id="mobChatBox" style="max-height:140px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;padding:8px;background:var(--sub);border:1px solid var(--border);border-radius:10px;font-size:12.5px;"></div>
+      <div class="row">
+        <input type="text" id="mobChatInput" class="search-in" placeholder="Nhập tin nhắn gửi PC..." />
+        <button class="btn btn-primary btn-sm" id="mobChatSendBtn">Gửi</button>
+      </div>
+
+      <div class="section-tag" style="margin-top:6px;">CLIPBOARD HAI CHIỀU</div>
+      <div class="row">
+        <input type="text" id="mobClipInput" class="search-in" placeholder="Nhập hoặc dán liên kết gửi PC..." />
         <button class="btn btn-primary btn-sm" id="mobClipSendBtn">Gửi PC</button>
       </div>
       <div class="row">
-        <span class="meta">Nội dung Clipboard gần đây trên PC:</span>
-        <button class="btn btn-soft btn-sm" id="mobClipRefreshBtn">Làm mới</button>
+        <span class="meta">Lịch sử Clipboard PC</span>
+        <button class="btn btn-outline btn-sm" id="mobClipRefreshBtn">Làm mới</button>
       </div>
-      <div id="mobClipList" style="display:flex;flex-direction:column;gap:7px;">
-        <div class="empty">Chưa có nội dung Clipboard nào.</div>
+      <div id="mobClipList" style="display:flex;flex-direction:column;gap:6px;">
+        <div class="empty">Chưa có nội dung Clipboard.</div>
       </div>
 
-      <div class="section-tag" style="margin-top:8px;">ĐIỀU KHIỂN MÁY TÍNH TỪ XA</div>
+      <div class="section-tag" style="margin-top:6px;">NGUỒN &amp; ÂM THANH PC</div>
       <div class="root-grid">
-        <button class="btn btn-danger" data-rc-act="lock_screen">Khóa màn hình PC</button>
-        <button class="btn btn-soft" data-rc-act="vol_mute">Tắt/Bật tiếng</button>
+        <button class="btn btn-outline" style="color:var(--danger);" data-rc-act="lock_screen">Khóa màn hình</button>
+        <button class="btn btn-outline" data-rc-act="vol_mute">Tắt/Bật tiếng</button>
         <button class="btn btn-outline" data-rc-act="vol_down">Giảm âm lượng</button>
         <button class="btn btn-outline" data-rc-act="vol_up">Tăng âm lượng</button>
         <button class="btn btn-outline" data-rc-act="media_prev">Bài trước</button>
         <button class="btn btn-outline" data-rc-act="media_next">Bài tiếp</button>
       </div>
-      <button class="btn btn-primary" data-rc-act="media_play_pause">Phát/Tạm dừng Media trên PC</button>
+      <button class="btn btn-primary" data-rc-act="media_play_pause">Phát/Tạm dừng Media</button>
       <div id="rcFeedback" class="meta" style="text-align:center;"></div>
     </div>
 
@@ -418,7 +471,7 @@
           });
           if (btn.dataset.pane === "paneDown") loadStagedFiles();
           if (btn.dataset.pane === "paneBrowsePc") loadPcDir(currentPcPath);
-          if (btn.dataset.pane === "paneTools") loadMobileClipboard();
+          if (btn.dataset.pane === "paneTools") { loadMobileClipboard(); loadMobChat(); }
         };
       });
 
@@ -921,6 +974,121 @@
           }
         };
       });
+
+
+      // --- PRO REMOTE PC MJPEG + TOUCH + IN-SESSION CHAT ---
+      let remoteStreaming = false;
+      function updateMjpegSrc() {
+        if (!remoteStreaming) {
+          $("mobScreenImg").src = "";
+          return;
+        }
+        const preset = $("mobQualitySel").value || "balanced";
+        const mon = $("mobMonitorSel").value || "0";
+        $("mobScreenImg").src = `/api/remote/mjpeg?t=${encodeURIComponent(TOKEN)}&preset=${encodeURIComponent(preset)}&monitor=${encodeURIComponent(mon)}&cursor=1&ts=${Date.now()}`;
+      }
+
+      async function loadMonitors() {
+        try {
+          const r = await fetch(`/api/remote/monitors?t=${encodeURIComponent(TOKEN)}`, { cache: "no-store" });
+          const d = await r.json();
+          if (d.ok && Array.isArray(d.monitors)) {
+            $("mobMonitorSel").innerHTML = d.monitors.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join("");
+          }
+        } catch (_) {}
+      }
+
+      $("mobRemoteToggleBtn").onclick = () => {
+        remoteStreaming = !remoteStreaming;
+        $("mobRemoteStage").classList.toggle("hidden", !remoteStreaming);
+        $("mobRemoteFullBtn").classList.toggle("hidden", !remoteStreaming);
+        $("mobRemoteToggleBtn").textContent = remoteStreaming ? "Đóng màn hình PC" : "Mở màn hình PC";
+        if (remoteStreaming) {
+          loadMonitors();
+          updateMjpegSrc();
+        } else {
+          updateMjpegSrc();
+        }
+      };
+
+      $("mobQualitySel").onchange = updateMjpegSrc;
+      $("mobMonitorSel").onchange = updateMjpegSrc;
+      $("mobZoomSel").onchange = () => {
+        const z = Number($("mobZoomSel").value || 1);
+        $("mobScreenImg").style.width = `${Math.round(z * 100)}%`;
+      };
+      $("mobRemoteFullBtn").onclick = () => {
+        const el = $("mobScreenScroll");
+        if (el.requestFullscreen) el.requestFullscreen();
+        else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      };
+
+      // Tap directly on PC screen image -> exact cursor tap on selected monitor
+      $("mobScreenImg").addEventListener("click", (ev) => {
+        const rect = $("mobScreenImg").getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+        const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+        const mon = Number($("mobMonitorSel").value || 0);
+        fetch(`/api/remote/input?t=${encodeURIComponent(TOKEN)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: "mouse_tap_abs", nx, ny, button: "left", monitor: mon }),
+        });
+      });
+
+      document.querySelectorAll("[data-minput]").forEach((b) => {
+        b.onclick = () => fetch(`/api/remote/input?t=${encodeURIComponent(TOKEN)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: b.dataset.minput }),
+        });
+      });
+      document.querySelectorAll("[data-mkey]").forEach((b) => {
+        b.onclick = () => fetch(`/api/remote/input?t=${encodeURIComponent(TOKEN)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: "key", key: b.dataset.mkey }),
+        });
+      });
+      $("mobRemoteTypeBtn").onclick = () => {
+        const inp = $("mobRemoteTypeIn");
+        const txt = inp.value;
+        if (!txt) return;
+        inp.value = "";
+        fetch(`/api/remote/input?t=${encodeURIComponent(TOKEN)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: "type_text", text: txt }),
+        });
+      };
+
+      async function loadMobChat() {
+        try {
+          const r = await fetch(`/api/chat?t=${encodeURIComponent(TOKEN)}`, { cache: "no-store" });
+          const d = await r.json();
+          const msgs = d.messages || [];
+          const box = $("mobChatBox");
+          if (msgs.length === 0) {
+            box.innerHTML = '<div class="meta">Chưa có tin nhắn.</div>';
+            return;
+          }
+          box.innerHTML = msgs.slice(-25).map((m) => `<div><strong>${esc(m.sender_name)}:</strong> ${esc(m.text)}</div>`).join("");
+          box.scrollTop = box.scrollHeight;
+        } catch (_) {}
+      }
+      $("mobChatSendBtn").onclick = async () => {
+        const inp = $("mobChatInput");
+        const txt = inp.value.trim();
+        if (!txt) return;
+        inp.value = "";
+        await fetch(`/api/chat?t=${encodeURIComponent(TOKEN)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: txt }),
+        });
+        loadMobChat();
+      };
 
     })();
   </script>

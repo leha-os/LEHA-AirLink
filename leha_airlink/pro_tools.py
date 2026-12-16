@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .config import ConfigManager
 from .events import EventBus
+from .remote_stream import map_normalized_to_screen
 from .utils import get_local_ip
 
 MAC_CLEAN_RE = re.compile(r"[^0-9A-Fa-f]")
@@ -436,12 +437,30 @@ def execute_remote_input(payload: Dict[str, Any]) -> Tuple[bool, str]:
             user32.mouse_event(MOUSEEVENTF_MOVE, dx, dy, 0, 0)
             return True, "ok"
 
+        mon_id = int(payload.get("monitor", 0))
+
+        if kind == "mouse_move_abs":
+            sx, sy = map_normalized_to_screen(float(payload.get("nx", 0.5)), float(payload.get("ny", 0.5)), mon_id)
+            user32.SetCursorPos(sx, sy)
+            return True, "ok"
+
+        if kind == "mouse_down_abs":
+            sx, sy = map_normalized_to_screen(float(payload.get("nx", 0.5)), float(payload.get("ny", 0.5)), mon_id)
+            user32.SetCursorPos(sx, sy)
+            btn = str(payload.get("button", "left")).lower()
+            user32.mouse_event(MOUSEEVENTF_RIGHTDOWN if btn == "right" else MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+            return True, "ok"
+
+        if kind == "mouse_up_abs":
+            sx, sy = map_normalized_to_screen(float(payload.get("nx", 0.5)), float(payload.get("ny", 0.5)), mon_id)
+            user32.SetCursorPos(sx, sy)
+            btn = str(payload.get("button", "left")).lower()
+            user32.mouse_event(MOUSEEVENTF_RIGHTUP if btn == "right" else MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+            return True, "ok"
+
         if kind == "mouse_tap_abs":
-            nx = max(0.0, min(1.0, float(payload.get("nx", 0.5))))
-            ny = max(0.0, min(1.0, float(payload.get("ny", 0.5))))
-            sw = user32.GetSystemMetrics(0)
-            sh = user32.GetSystemMetrics(1)
-            user32.SetCursorPos(int(nx * sw), int(ny * sh))
+            sx, sy = map_normalized_to_screen(float(payload.get("nx", 0.5)), float(payload.get("ny", 0.5)), mon_id)
+            user32.SetCursorPos(sx, sy)
             button = str(payload.get("button", "left")).lower()
             if button == "right":
                 user32.mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)

@@ -1,27 +1,27 @@
-/* LEHA AirLink v1.0.0 Design System */
+/* LEHA AirLink v1.0.0 Design System - Pro Deep Emerald */
 
 :root {
-  --bg: #f5f7f6;
+  --bg: #f2f5f4;
   --rail: #ffffff;
   --surface: #ffffff;
-  --surface-2: #f8faf9;
-  --hover: #eef2f1;
-  --border: #e9eceb;
-  --border-2: #d6dddb;
-  --ink: #101d2a;
-  --muted: #6b7a80;
-  --soft: #5f6e78;
-  --brand: #4e9a8a;
-  --brand-2: #6ba7b8;
-  --brand-soft: #eaf5f0;
-  --brand-border: #8cc0b2;
-  --brand-grad: #4e9a8a;
-  --ok: #5cb98a;
-  --ok-soft: #eaf5f0;
-  --danger: #c93b4b;
-  --shadow-xs: 0 1px 3px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 8px 24px rgba(16, 29, 42, 0.08);
-  --shadow-lg: 0 20px 44px rgba(16, 29, 42, 0.16);
+  --surface-2: #f7faf9;
+  --hover: #eaf1ef;
+  --border: #dfe7e5;
+  --border-2: #c5d4d0;
+  --ink: #0f172a;
+  --muted: #475569;
+  --soft: #64748b;
+  --brand: #0f766e;
+  --brand-2: #115e59;
+  --brand-soft: #e6f4f1;
+  --brand-border: #0f766e;
+  --brand-grad: #0f766e;
+  --ok: #0d9488;
+  --ok-soft: #e6f4f1;
+  --danger: #be123c;
+  --shadow-xs: 0 1px 3px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 10px 26px rgba(15, 23, 42, 0.09);
+  --shadow-lg: 0 22px 48px rgba(15, 23, 42, 0.18);
 }
 
 [data-theme="dark"] {
@@ -389,7 +389,7 @@ html, body {
 }
 
 .drop-surface {
-  border: 1.5px dashed var(--brand-border);
+  border: 1.5px dashed #14857c;
   border-radius: 14px;
   background: var(--surface-2);
   padding: 44px 20px;

@@ -68,18 +68,18 @@ import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 
 /* Target Design Tokens Synchronized with Desktop EXE */
-private val ColorBg = Color(0xFFF5F7F6)
+private val ColorBg = Color(0xFFF2F5F4)
 private val ColorCard = Color(0xFFFFFFFF)
-private val ColorBorder = Color(0xFFE9ECEB)
-private val ColorTextPrimary = Color(0xFF101D2A)
-private val ColorTextSecondary = Color(0xFF6B7A80)
-private val ColorSectionLabel = Color(0xFF5F6E78)
-private val ColorTeal = Color(0xFF4E9A8A)
-private val ColorMintBg = Color(0xFFEAF5F0)
-private val ColorDashedTeal = Color(0xFF8CC0B2)
-private val ColorProgress = Color(0xFF5CB98A)
+private val ColorBorder = Color(0xFFDFE7E5)
+private val ColorTextPrimary = Color(0xFF0F172A)
+private val ColorTextSecondary = Color(0xFF475569)
+private val ColorSectionLabel = Color(0xFF64748B)
+private val ColorTeal = Color(0xFF0F766E)
+private val ColorMintBg = Color(0xFFE6F4F1)
+private val ColorDashedTeal = Color(0xFF14857C)
+private val ColorProgress = Color(0xFF0D9488)
 private val ColorFolderAmber = Color(0xFFC88A3B)
-private val ColorDanger = Color(0xFFC93B4B)
+private val ColorDanger = Color(0xFFBE123C)
 
 data class TransferTaskUi(
     val id: String,
@@ -129,7 +129,7 @@ private fun LehaBrandMark(modifier: Modifier = Modifier) {
         val rad = w * 0.24f
         drawRoundRect(
             brush = Brush.linearGradient(
-                colors = listOf(Color(0xFF0F172A), Color(0xFF0F3D4C), Color(0xFF4E9A8A)),
+                colors = listOf(Color(0xFF062E2B), Color(0xFF0B4F4A), Color(0xFF0F766E)),
                 start = Offset(0f, 0f),
                 end = Offset(w, h)
             ),
@@ -352,7 +352,7 @@ fun LehaAirLinkAppRoot() {
 
     var tasks by remember { mutableStateOf<List<TransferTaskUi>>(emptyList()) }
     var pendingConfirmBatch by remember { mutableStateOf<List<StagedFileItem>>(emptyList()) }
-    val processedFileIds = remember { mutableStateListOf<String>() }
+    val processedFileIds = remember { HashSet<String>() }
 
     // Browse PC state
     var pcPath by remember { mutableStateOf("") }
@@ -362,6 +362,9 @@ fun LehaAirLinkAppRoot() {
 
     // Remote PC + Clipboard + WOL state
     var liveScreenEnabled by remember { mutableStateOf(false) }
+    var showFullscreenRemote by remember { mutableStateOf(false) }
+    var remotePreset by remember { mutableStateOf("balanced") }
+    var remoteMonitor by remember { mutableIntStateOf(0) }
     var screenBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var screenViewSize by remember { mutableStateOf(IntSize(1, 1)) }
     var remoteTypeDraft by remember { mutableStateOf("") }
@@ -443,13 +446,18 @@ fun LehaAirLinkAppRoot() {
         }
     }
 
-    // Live PC Screen stream loop when active on Remote PC tab
-    LaunchedEffect(liveScreenEnabled, selectedTab, bridgeUrl) {
-        if (!liveScreenEnabled || selectedTab != 2 || bridgeUrl.isBlank()) return@LaunchedEffect
-        while (liveScreenEnabled && selectedTab == 2) {
-            val bmp = LanBridgeClient.fetchPcScreenBitmap(bridgeUrl, width = 960, quality = 52)
-            if (bmp != null) screenBitmap = bmp
-            delay(220)
+    // Persistent MJPEG preview stream when active inline on Remote PC tab (pauses when fullscreen modal is open)
+    LaunchedEffect(liveScreenEnabled, showFullscreenRemote, selectedTab, bridgeUrl, remotePreset, remoteMonitor) {
+        if (!liveScreenEnabled || showFullscreenRemote || selectedTab != 2 || bridgeUrl.isBlank()) return@LaunchedEffect
+        while (liveScreenEnabled && !showFullscreenRemote && selectedTab == 2) {
+            LanBridgeClient.streamMjpegFrames(
+                bridgeUrl = bridgeUrl,
+                preset = remotePreset,
+                monitorId = remoteMonitor,
+                isActive = { liveScreenEnabled && !showFullscreenRemote && selectedTab == 2 },
+                onFrame = { bmp -> screenBitmap = bmp }
+            )
+            delay(500)
         }
     }
 
@@ -1010,16 +1018,42 @@ fun LehaAirLinkAppRoot() {
                         item {
                             LehaCard {
                                 SectionHeader(
-                                    text = "Màn hình & Chuột PC",
+                                    text = "Điều khiển màn hình PC",
                                     trailing = {
                                         LehaCompactOutlineButton(
-                                            text = if (liveScreenEnabled) "Tắt xem" else "Xem màn hình",
+                                            text = if (liveScreenEnabled) "Tắt xem trước" else "Xem nhanh",
                                             icon = if (liveScreenEnabled) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                             onClick = { liveScreenEnabled = !liveScreenEnabled }
                                         )
                                     }
                                 )
                                 Spacer(Modifier.height(12.dp))
+                                LehaPrimaryButton(
+                                    text = "Phóng to toàn màn hình (Cảm ứng & Chat)",
+                                    icon = Icons.Outlined.Fullscreen,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        if (bridgeUrl.isBlank()) showConnectModal = true
+                                        else showFullscreenRemote = true
+                                    }
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("fast" to "Siêu mượt", "balanced" to "Cân bằng", "hd" to "Rõ nét", "ultra" to "Siêu nét").forEach { (k, lbl) ->
+                                        val sel = remotePreset == k
+                                        Surface(
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { remotePreset = k },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (sel) ColorTeal else ColorCard,
+                                            border = BorderStroke(1.dp, if (sel) ColorTeal else ColorBorder)
+                                        ) {
+                                            Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                                Text(lbl, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (sel) Color.White else ColorTextPrimary, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
 
                                 if (liveScreenEnabled && screenBitmap != null) {
                                     Image(
@@ -1417,6 +1451,18 @@ fun LehaAirLinkAppRoot() {
                 }
             }
         }
+    }
+
+    if (showFullscreenRemote && bridgeUrl.isNotBlank()) {
+        RemoteDesktopFullscreenDialog(
+            bridgeUrl = bridgeUrl,
+            pcName = pcName,
+            pcMac = pcMac,
+            initialPreset = remotePreset,
+            initialMonitor = remoteMonitor,
+            onPickFilesToSend = { anyFilePicker.launch(arrayOf("*/*")) },
+            onClose = { showFullscreenRemote = false }
+        )
     }
 
     /* ==================== SYNCHRONIZED WHITE POPUPS ==================== */

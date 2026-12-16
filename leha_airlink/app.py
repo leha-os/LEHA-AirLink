@@ -40,25 +40,81 @@ def _set_process_app_id() -> None:
         pass
 
 
-def _find_app_hwnds(title_keyword: str = "LEHA AirLink") -> List[int]:
-    """Enumerate visible top-level Win32 windows matching the application title."""
+BLOCKED_BROWSER_EXES = {"vivaldi.exe", "firefox.exe", "opera.exe", "brave.exe", "arc.exe", "waterfox.exe", "thorium.exe"}
+
+
+def _get_process_image_name(pid: int) -> str:
+    """Resolve the lowercase executable basename for a Windows PID."""
+    if os.name != "nt" or pid <= 0:
+        return ""
+    try:
+        from ctypes import wintypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        kernel32 = ctypes.windll.kernel32
+        hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, wintypes.DWORD(pid))
+        if not hproc:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(1024)
+            if kernel32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(size)):
+                return os.path.basename(buf.value).lower()
+        finally:
+            kernel32.CloseHandle(hproc)
+    except Exception:
+        pass
+    return ""
+
+
+def _find_app_hwnds(
+    title_keyword: str = "LEHA AirLink",
+    allowed_pids: Optional[set] = None,
+    allowed_exe_name: str = "",
+) -> List[int]:
+    """Enumerate visible top-level Win32 windows strictly owned by LEHA AirLink's dedicated window runtime."""
     if os.name != "nt":
         return []
     try:
         import ctypes
+        from ctypes import wintypes
 
         user32 = ctypes.windll.user32
         hwnds: List[int] = []
         WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        target_exe = allowed_exe_name.lower().strip()
 
         def _cb(hwnd, _lparam):
-            if user32.IsWindowVisible(hwnd):
-                length = user32.GetWindowTextLengthW(hwnd)
-                if length > 0:
-                    buf = ctypes.create_unicode_buffer(length + 1)
-                    user32.GetWindowTextW(hwnd, buf, length + 1)
-                    if buf.value.startswith(title_keyword):
-                        hwnds.append(int(hwnd))
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value
+            if not title.startswith(title_keyword):
+                return True
+
+            pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
+            pid_int = int(pid.value)
+            exe_name = _get_process_image_name(pid_int)
+
+            # Hard exclusion: never modify Vivaldi or other third-party user browsers
+            if exe_name in BLOCKED_BROWSER_EXES:
+                return True
+            if allowed_pids and pid_int not in allowed_pids:
+                if not target_exe or exe_name != target_exe:
+                    return True
+            elif target_exe and exe_name and exe_name != target_exe:
+                return True
+
+            # Verify Chromium app-mode windows do not have regular tabbed browser suffixes
+            if any(bad in title.lower() for bad in (" - vivaldi", " - google chrome", " - microsoft edge", " - mozilla firefox")):
+                return True
+
+            hwnds.append(int(hwnd))
             return True
 
         user32.EnumWindows(WNDENUMPROC(_cb), 0)
@@ -167,6 +223,8 @@ def _watch_windows_window_icon(
     stop_event: threading.Event,
     relaunch_cmd: str = "",
     title_keyword: str = "LEHA AirLink",
+    allowed_pids: Optional[set] = None,
+    allowed_exe_name: str = "",
 ) -> None:
     """Continuously enforce the native .ico icon on LEHA AirLink windows until shutdown."""
     if os.name != "nt" or not icon_path.is_file():
@@ -193,7 +251,7 @@ def _watch_windows_window_icon(
         applied_props = set()
         ticks = 0
         while not stop_event.is_set():
-            for hwnd in _find_app_hwnds(title_keyword):
+            for hwnd in _find_app_hwnds(title_keyword, allowed_pids=allowed_pids, allowed_exe_name=allowed_exe_name):
                 hwnd_p = ctypes.c_void_p(hwnd)
                 if hicon_small:
                     cur_sm = user32.SendMessageW(hwnd_p, WM_GETICON, ctypes.c_void_p(ICON_SMALL), ctypes.c_void_p(0))
@@ -303,6 +361,7 @@ class LehaAirLinkApp:
             self.pc_explorer,
             self.phone_hub,
             self.clipboard,
+            self.chat,
         )
         self.tunnel = RemoteTunnelManager(self._base_dir, self.bus, lambda: self.mobile.token)
         self.mirror = PhoneMirrorManager(self._base_dir, self.bus)
@@ -399,7 +458,7 @@ class LehaAirLinkApp:
             )
             threading.Thread(
                 target=_watch_windows_window_icon,
-                args=(icon_file, self._stop_event, relaunch_cmd, __app_name__),
+                args=(icon_file, self._stop_event, relaunch_cmd, __app_name__, {os.getpid()}, os.path.basename(sys.executable)),
                 daemon=True,
             ).start()
             webview.create_window(
@@ -437,7 +496,7 @@ class LehaAirLinkApp:
                 )
                 threading.Thread(
                     target=_watch_windows_window_icon,
-                    args=(icon_file, self._stop_event, relaunch_cmd, __app_name__),
+                    args=(icon_file, self._stop_event, relaunch_cmd, __app_name__, {self._ui_proc.pid}, os.path.basename(runtime)),
                     daemon=True,
                 ).start()
                 return

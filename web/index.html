@@ -14,7 +14,7 @@
     <!-- Left Navigation Rail -->
     <aside class="sidebar">
       <div class="brand-lockup">
-        <svg class="brand-logo" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LEHA AirLink Logo"><defs><linearGradient id="lehaBg_nav" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0f172a"/><stop offset="55%" stop-color="#0f3d4c"/><stop offset="100%" stop-color="#0d9488"/></linearGradient><linearGradient id="lehaAc_nav" x1="34" y1="28" x2="96" y2="96" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5eead4"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect x="4" y="4" width="120" height="120" rx="28" fill="url(#lehaBg_nav)"/><rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/><path d="M36 32C36 28.686 38.686 26 42 26H48C51.314 26 54 28.686 54 32V78H86C89.314 78 92 80.686 92 84V90C92 93.314 89.314 96 86 96H42C38.686 96 36 93.314 36 90V32Z" fill="#ffffff"/><path d="M66 58C72.627 58 78 63.373 78 70" stroke="url(#lehaAc_nav)" stroke-width="7.5" stroke-linecap="round"/><path d="M66 42C81.464 42 94 54.536 94 70" stroke="url(#lehaAc_nav)" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.88"/><circle cx="67" cy="69" r="5.5" fill="#2dd4bf"/></svg>
+        <svg class="brand-logo" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LEHA AirLink Logo"><defs><linearGradient id="lehaBg_nav" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#062e2b"/><stop offset="52%" stop-color="#0b4f4a"/><stop offset="100%" stop-color="#0f766e"/></linearGradient><linearGradient id="lehaAc_nav" x1="34" y1="28" x2="96" y2="96" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5eead4"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect x="4" y="4" width="120" height="120" rx="28" fill="url(#lehaBg_nav)"/><rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/><path d="M36 32C36 28.686 38.686 26 42 26H48C51.314 26 54 28.686 54 32V78H86C89.314 78 92 80.686 92 84V90C92 93.314 89.314 96 86 96H42C38.686 96 36 93.314 36 90V32Z" fill="#ffffff"/><path d="M66 58C72.627 58 78 63.373 78 70" stroke="url(#lehaAc_nav)" stroke-width="7.5" stroke-linecap="round"/><path d="M66 42C81.464 42 94 54.536 94 70" stroke="url(#lehaAc_nav)" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.88"/><circle cx="67" cy="69" r="5.5" fill="#2dd4bf"/></svg>
         <div class="brand-copy">
           <div class="brand-name">LEHA AirLink</div>
           <div class="brand-ver">Phiên bản 1.0.0</div>
@@ -575,6 +575,13 @@
                 </div>
                 <label class="switch"><input type="checkbox" id="cfgRemoteControl" checked /><span class="slider"></span></label>
               </div>
+              <div class="fw-box">
+                <div>
+                  <div id="adminModeLabel" class="row-title">Quyền Quản trị viên (UAC)</div>
+                  <div class="row-sub">Bật để Remote PC thao tác được Task Manager và các cửa sổ chạy quyền Admin</div>
+                </div>
+                <button id="elevateAdminBtn" class="btn btn-outline btn-sm">Chạy quyền Admin</button>
+              </div>
             </div>
 
             <div class="panel">
@@ -828,7 +835,7 @@
       </div>
       <div class="dialog-body about-box">
         <div class="about-hero">
-          <svg class="about-logo" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LEHA AirLink Logo"><defs><linearGradient id="lehaBg_about" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0f172a"/><stop offset="55%" stop-color="#0f3d4c"/><stop offset="100%" stop-color="#0d9488"/></linearGradient><linearGradient id="lehaAc_about" x1="34" y1="28" x2="96" y2="96" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5eead4"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect x="4" y="4" width="120" height="120" rx="28" fill="url(#lehaBg_about)"/><rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/><path d="M36 32C36 28.686 38.686 26 42 26H48C51.314 26 54 28.686 54 32V78H86C89.314 78 92 80.686 92 84V90C92 93.314 89.314 96 86 96H42C38.686 96 36 93.314 36 90V32Z" fill="#ffffff"/><path d="M66 58C72.627 58 78 63.373 78 70" stroke="url(#lehaAc_about)" stroke-width="7.5" stroke-linecap="round"/><path d="M66 42C81.464 42 94 54.536 94 70" stroke="url(#lehaAc_about)" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.88"/><circle cx="67" cy="69" r="5.5" fill="#2dd4bf"/></svg>
+          <svg class="about-logo" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LEHA AirLink Logo"><defs><linearGradient id="lehaBg_about" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#062e2b"/><stop offset="52%" stop-color="#0b4f4a"/><stop offset="100%" stop-color="#0f766e"/></linearGradient><linearGradient id="lehaAc_about" x1="34" y1="28" x2="96" y2="96" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5eead4"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect x="4" y="4" width="120" height="120" rx="28" fill="url(#lehaBg_about)"/><rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/><path d="M36 32C36 28.686 38.686 26 42 26H48C51.314 26 54 28.686 54 32V78H86C89.314 78 92 80.686 92 84V90C92 93.314 89.314 96 86 96H42C38.686 96 36 93.314 36 90V32Z" fill="#ffffff"/><path d="M66 58C72.627 58 78 63.373 78 70" stroke="url(#lehaAc_about)" stroke-width="7.5" stroke-linecap="round"/><path d="M66 42C81.464 42 94 54.536 94 70" stroke="url(#lehaAc_about)" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.88"/><circle cx="67" cy="69" r="5.5" fill="#2dd4bf"/></svg>
           <div>
             <div class="about-name">LEHA AirLink</div>
             <div class="muted">Phiên bản 1.0.0 · Phần mềm cá nhân</div>

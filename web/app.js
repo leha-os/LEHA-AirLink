@@ -254,6 +254,11 @@
       ? "Đã cấp phép tường lửa Windows"
       : "Chưa phát hiện rule tường lửa Windows";
 
+    const isAdmin = Boolean(d.is_admin);
+    const adminLbl = $("adminModeLabel");
+    const adminBtn = $("elevateAdminBtn");
+    if (adminLbl) adminLbl.textContent = isAdmin ? "Đang chạy quyền Quản trị viên (Admin)" : "Đang chạy quyền người dùng thường";
+    if (adminBtn) { adminBtn.disabled = isAdmin; adminBtn.textContent = isAdmin ? "Đã có quyền Admin" : "Chạy quyền Admin"; }
     const shareInstalled = Boolean(d.windows_share_installed);
     $("cfgWinShareMenu").checked = shareInstalled;
     $("winShareStatusSub").textContent = shareInstalled
@@ -1902,6 +1907,10 @@
     $("cfgClipAutoSync").addEventListener("change", (e) => saveConfig({ clipboard_auto_sync: e.target.checked }));
     $("cfgRemoteControl").addEventListener("change", (e) => saveConfig({ remote_control_enabled: e.target.checked }));
     $("cfgRemoteFullControl").addEventListener("change", (e) => saveConfig({ remote_full_control: e.target.checked }));
+    $("elevateAdminBtn").addEventListener("click", async () => {
+      const res = await apiPost("/api/system/elevate-admin");
+      toast(res.message || (res.ok ? "Đang khởi động lại với quyền Admin..." : "Đã hủy nâng quyền"));
+    });
     $("wolAddForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const name = $("wolNameInput").value.trim();

@@ -81,15 +81,15 @@ class ShareReceiverActivity : ComponentActivity() {
 
             MaterialTheme(
                 colorScheme = lightColorScheme(
-                    primary = Color(0xFF4E9A8A),
+                    primary = Color(0xFF0F766E),
                     surface = Color.White,
-                    background = Color(0xFFF5F7F6)
+                    background = Color(0xFFF2F5F4)
                 )
             ) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = Color.White,
-                    border = BorderStroke(1.dp, Color(0xFFE9ECEB)),
+                    border = BorderStroke(1.dp, Color(0xFFDFE7E5)),
                     shadowElevation = 6.dp
                 ) {
                     Column(
@@ -100,12 +100,12 @@ class ShareReceiverActivity : ComponentActivity() {
                             "LEHA AirLink",
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
-                            color = Color(0xFF101D2A)
+                            color = Color(0xFF0F172A)
                         )
                         Text(
                             "Đang gửi ($completedCount/${uris.size}): $currentName",
                             fontSize = 13.sp,
-                            color = Color(0xFF6B7A80),
+                            color = Color(0xFF475569),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -118,13 +118,13 @@ class ShareReceiverActivity : ComponentActivity() {
                                 }
                             },
                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
-                            color = Color(0xFF5CB98A),
-                            trackColor = Color(0xFFE9ECEB)
+                            color = Color(0xFF0D9488),
+                            trackColor = Color(0xFFDFE7E5)
                         )
                         Text(
                             "${if (uris.size > 1) "$completedCount/${uris.size}" else "$currentProgress%"}",
                             fontSize = 12.sp,
-                            color = Color(0xFF4E9A8A),
+                            color = Color(0xFF0F766E),
                             fontWeight = FontWeight.SemiBold
                         )
                     }
