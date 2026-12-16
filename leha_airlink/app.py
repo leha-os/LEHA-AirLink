@@ -20,6 +20,7 @@ from .config import ConfigManager
 from .discovery import PeerDiscovery
 from .events import EventBus
 from .extend_display import ExtendDisplayManager
+from .flow_chat import FlowChatManager
 from .fs_explorer import PCFileExplorer, PhoneExplorerHub
 from .mesh import MeshDeviceRegistry, OfflineQueueManager
 from .mobile_server import MobileBridgeServer
@@ -434,6 +435,7 @@ class LehaAirLinkApp:
         self.mesh = MeshDeviceRegistry(self.config, self.bus)
         self.offline_queue = OfflineQueueManager(self.config, self.bus, self.mesh)
         self.extend_display = ExtendDisplayManager(self._base_dir)
+        self.flow_chat = FlowChatManager(self.config, self.bus)
         def _on_agent_beacon(msg: dict) -> None:
             did = msg.get("device_id", msg.get("sender_ip", "android"))
             name = msg.get("name", "Android")
@@ -484,6 +486,7 @@ class LehaAirLinkApp:
             self.mesh,
             self.offline_queue,
             self.extend_display,
+            self.flow_chat,
         )
         self.tunnel = RemoteTunnelManager(self._base_dir, self.bus, lambda: self.mobile.token)
         self.mirror = PhoneMirrorManager(self._base_dir, self.bus)
@@ -502,6 +505,7 @@ class LehaAirLinkApp:
             mesh=self.mesh,
             offline_queue=self.offline_queue,
             extend_display=self.extend_display,
+            flow_chat=self.flow_chat,
             web_dir=self._web_dir,
             on_shutdown=self.shutdown,
             on_focus_window=self.focus_or_reopen_window,

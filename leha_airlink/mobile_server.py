@@ -20,6 +20,7 @@ from .events import EventBus
 from .fs_explorer import PCFileExplorer, PhoneExplorerHub
 from .chat import ChatManager
 from .extend_display import ExtendDisplayManager
+from .flow_chat import FlowChatManager
 from .mesh import MeshDeviceRegistry, OfflineQueueManager
 from .remote_stream import (
     QUALITY_PRESETS,
@@ -65,6 +66,7 @@ class MobileBridgeServer:
         mesh: MeshDeviceRegistry,
         offline_queue: OfflineQueueManager,
         extend_display: ExtendDisplayManager,
+        flow_chat: FlowChatManager,
     ) -> None:
         self._config = config
         self._bus = bus
@@ -78,6 +80,7 @@ class MobileBridgeServer:
         self._mesh = mesh
         self._offline = offline_queue
         self._extend = extend_display
+        self._flow = flow_chat
         self._lock = threading.RLock()
         self._token = self._new_token()
         self._staged: Dict[str, Dict] = {}
@@ -100,7 +103,7 @@ class MobileBridgeServer:
         return secrets.token_urlsafe(6).replace("-", "").replace("_", "")[:8].lower()
 
     def _apk_file(self) -> Optional[Path]:
-        for name in ("LEHA_AirLink.apk", "LEHA_AirLink_v1.1.1.apk"):
+        for name in ("LEHA_AirLink.apk", "LEHA_AirLink_v1.2.0.apk"):
             candidate = self._assets_dir / name
             if candidate.is_file():
                 return candidate
@@ -377,6 +380,25 @@ class MobileBridgeServer:
                     self._stream_file_with_range(Path(rec["blob_path"]), inline=False)
                     return
 
+                if parsed.path == "/api/flow/messages":
+                    if not self._authorize(query):
+                        return
+                    since = float((query.get("since") or ["0"])[0])
+                    self._send_json(200, {"ok": True, "messages": bridge._flow.list_messages(since=since)})
+                    return
+
+                if parsed.path.startswith("/api/flow/file/"):
+                    if not self._authorize(query):
+                        return
+                    mid = parsed.path.split("/")[-1]
+                    att = bridge._flow.get_attachment(mid)
+                    if not att:
+                        self._send_json(404, {"ok": False, "error": "Flow attachment not found."})
+                        return
+                    inline = (query.get("inline") or ["0"])[0] == "1"
+                    self._stream_file_with_range(att[0], inline=inline)
+                    return
+
                 if parsed.path == "/api/chat":
                     if not self._authorize(query):
                         return
@@ -606,6 +628,88 @@ class MobileBridgeServer:
                         self._send_json(400, {"ok": False, "error": "Target PC folder is invalid."})
                         return
                     self._handle_upload(query, target_pc_dir=validated, skip_auth=True)
+                    return
+
+                if parsed.path == "/api/flow/text":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    ua_label = bridge._detect_device_label(self.headers.get("User-Agent", ""))
+                    sid = body.get("sender_id") or f"mob-{self.client_address[0]}"
+                    sname = body.get("sender_name") or f"{ua_label} ({self.client_address[0]})"
+                    stype = body.get("sender_type") or ("tablet" if "tab" in sname.lower() else "phone")
+                    msg = bridge._flow.post_text(body.get("text", ""), sender_id=sid, sender_name=sname, sender_type=stype)
+                    self._send_json(200 if msg else 400, {"ok": bool(msg), "message": msg, "messages": bridge._flow.list_messages()})
+                    return
+
+                if parsed.path == "/api/flow/upload":
+                    if not self._authorize(query):
+                        return
+                    ua_label = bridge._detect_device_label(self.headers.get("User-Agent", ""))
+                    sid = (query.get("sender_id") or [f"mob-{self.client_address[0]}"])[0]
+                    sname = urllib.parse.unquote((query.get("sender_name") or [f"{ua_label} ({self.client_address[0]})"])[0])
+                    stype = (query.get("sender_type") or ["tablet" if "tab" in sname.lower() else "phone"])[0]
+                    fname = urllib.parse.unquote((query.get("name") or ["file.bin"])[0])
+                    caption = urllib.parse.unquote((query.get("caption") or [""])[0])
+                    total_len = int(self.headers.get("Content-Length", "0"))
+                    st_code, payload = bridge._flow.post_stream_file(
+                        filename=fname,
+                        rfile=self.rfile,
+                        total_len=total_len,
+                        sender_id=sid,
+                        sender_name=sname,
+                        sender_type=stype,
+                        caption=caption,
+                    )
+                    self._send_json(st_code, payload)
+                    return
+
+                if parsed.path == "/api/flow/delete":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    ok = bridge._flow.delete_message(body.get("id", ""))
+                    self._send_json(200, {"ok": ok, "messages": bridge._flow.list_messages()})
+                    return
+
+                if parsed.path == "/api/pc/mkdir":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    res = bridge._pc_explorer.create_folder(body.get("dir", ""), body.get("name", ""))
+                    self._send_json(200 if res.get("ok") else 400, res)
+                    return
+
+                if parsed.path == "/api/pc/rename":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    res = bridge._pc_explorer.rename_entry(body.get("path", ""), body.get("new_name", ""))
+                    self._send_json(200 if res.get("ok") else 400, res)
+                    return
+
+                if parsed.path == "/api/pc/move":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    res = bridge._pc_explorer.move_entry(body.get("src", ""), body.get("dest_dir", ""))
+                    self._send_json(200 if res.get("ok") else 400, res)
+                    return
+
+                if parsed.path == "/api/pc/copy":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    res = bridge._pc_explorer.copy_entry(body.get("src", ""), body.get("dest_dir", ""))
+                    self._send_json(200 if res.get("ok") else 400, res)
+                    return
+
+                if parsed.path == "/api/pc/delete":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    res = bridge._pc_explorer.delete_entry(body.get("path", ""), use_trash=bool(body.get("use_trash", True)))
+                    self._send_json(200 if res.get("ok") else 400, res)
                     return
 
                 if parsed.path == "/api/chat":

@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title LEHA AirLink v1.1.1
+title LEHA AirLink v1.2.0
 
 where pythonw >nul 2>nul
 if %errorlevel%==0 (

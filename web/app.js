@@ -1,4 +1,4 @@
-/* LEHA AirLink v1.1.1 Desktop Controller */
+/* LEHA AirLink v1.2.0 Desktop Controller */
 
 (() => {
   "use strict";
@@ -21,7 +21,9 @@
       staged_files: [],
       phones: [],
     },
-    chatMode: "lan",
+    chatMode: "flow",
+    flowMessages: [],
+    phoneFsClip: null,
     chatLanChannels: { __lan_room__: [] },
     activeLanChannel: "__lan_room__",
     chatRemote: {
@@ -950,6 +952,7 @@
         return;
       }
 
+      renderPhoneFsClipBar();
       listEl.innerHTML = entries
         .map((e, idx) => {
           if (e.is_dir) {
@@ -963,7 +966,13 @@
                     <div class="fs-sub">${esc(subTxt)}</div>
                   </div>
                 </div>
-                <button class="btn btn-outline btn-sm" data-pfs-nav="${esc(e.path)}">Mở</button>
+                <div class="fs-actions-wrap">
+                  <button class="btn btn-outline btn-sm" data-pfs-nav="${esc(e.path)}">Mở</button>
+                  <button class="btn btn-outline btn-sm" data-pfs-rename="${idx}">Đổi tên</button>
+                  <button class="btn btn-outline btn-sm" data-pfs-cut="${idx}">Cắt</button>
+                  <button class="btn btn-outline btn-sm" data-pfs-copy="${idx}">Chép</button>
+                  <button class="btn btn-danger-outline btn-sm" data-pfs-del="${idx}">Xóa</button>
+                </div>
               </div>`;
           }
           const ext = (e.name.split(".").pop() || "FILE").slice(0, 4).toUpperCase();
@@ -977,9 +986,13 @@
                   <div class="fs-sub">${fmtBytes(e.size)}${e.mtime ? ` · ${fmtTime(e.mtime)}` : ""}</div>
                 </div>
               </div>
-              <div class="btn-row">
-                ${canPreview ? `<button class="btn btn-outline btn-sm" data-pfs-preview="${idx}">Xem nhanh</button>` : ""}
-                <button class="btn btn-primary btn-sm" data-pfs-dl="${idx}">Tải về PC</button>
+              <div class="fs-actions-wrap">
+                ${canPreview ? `<button class="btn btn-outline btn-sm" data-pfs-preview="${idx}">Xem</button>` : ""}
+                <button class="btn btn-primary btn-sm" data-pfs-dl="${idx}">Tải</button>
+                <button class="btn btn-outline btn-sm" data-pfs-rename="${idx}">Đổi tên</button>
+                <button class="btn btn-outline btn-sm" data-pfs-cut="${idx}">Cắt</button>
+                <button class="btn btn-outline btn-sm" data-pfs-copy="${idx}">Chép</button>
+                <button class="btn btn-danger-outline btn-sm" data-pfs-del="${idx}">Xóa</button>
               </div>
             </div>`;
         })
@@ -1034,6 +1047,42 @@
   }
 
 
+
+  function renderPhoneFsClipBar() {
+    const bar = $("phoneFsClipBar");
+    const lbl = $("phoneFsClipLabel");
+    if (!bar || !lbl) return;
+    if (!state.phoneFsClip || state.phoneFsClip.phoneId !== state.activePhoneFsId) {
+      bar.classList.add("hidden");
+      return;
+    }
+    const modeLabel = state.phoneFsClip.mode === "move" ? "Di chuyển (Cắt)" : "Sao chép";
+    lbl.textContent = `${modeLabel}: ${state.phoneFsClip.name}`;
+    bar.classList.remove("hidden");
+  }
+
+  function renderFlowParticipants() {
+    const box = $("flowParticipantsList");
+    if (!box) return;
+    const devs = state.meshDevices || [];
+    if (devs.length === 0) {
+      box.innerHTML = `<div class="chan-btn active"><div class="chan-name">${esc(state.config.device_name || "PC")}</div><div class="chan-sub">Đang hoạt động</div></div>`;
+      return;
+    }
+    box.innerHTML = devs
+      .map((d) => {
+        const typeTag = d.device_type === "pc" ? "PC" : d.device_type === "tablet" ? "Tab" : "ĐT";
+        const st = d.online ? "Online" : "Offline (tự đồng bộ khi mở)";
+        return `
+          <div class="chan-btn ${d.online ? "active" : ""}">
+            <div class="chan-name">${esc(d.name)} <span class="pill-muted">${typeTag}</span></div>
+            <div class="chan-sub">${esc(st)}</div>
+          </div>`;
+      })
+      .join("");
+  }
+
+
   /* Unified Messaging Renderers */
   function renderChatChannels() {
     const lanItems = [
@@ -1069,6 +1118,66 @@
 
   async function renderChatStream() {
     const box = $("chatStream");
+    const attachBtn = $("flowAttachBtn");
+    if (attachBtn) attachBtn.classList.toggle("hidden", state.chatMode !== "flow");
+
+    if (state.chatMode === "flow") {
+      $("chatRoomTitle").textContent = "Flow chung (Tất cả thiết bị)";
+      $("chatRoomSub").textContent = "Đồng bộ tin nhắn, liên kết, ảnh và tệp trực tiếp giữa PC, điện thoại và máy tính bảng";
+      $("chatModeTag").textContent = "Flow Sync";
+      renderFlowParticipants();
+
+      const msgs = state.flowMessages || [];
+      if (msgs.length === 0) {
+        box.innerHTML = '<div class="empty-box">Chưa có nội dung Flow. Nhắn tin hoặc chọn "+ Ảnh/Tệp" để chia sẻ chung cho cả 3 thiết bị.</div>';
+        return;
+      }
+
+      const myId = state.config.device_id || "";
+      box.innerHTML = msgs
+        .map((m) => {
+          const mine = m.sender_id === myId;
+          const fileUrl = `/api/flow/file/${esc(m.id)}?inline=0`;
+          const inlineUrl = `/api/flow/file/${esc(m.id)}?inline=1`;
+          let mediaHtml = "";
+          if (m.has_file) {
+            if (m.kind === "image") {
+              mediaHtml = `<a href="${inlineUrl}" target="_blank"><img class="flow-thumb" src="${inlineUrl}" alt="${esc(m.file_name)}" loading="lazy" /></a>`;
+            }
+            mediaHtml += `
+              <div class="flow-file-card">
+                <div style="min-width:0;">
+                  <div class="fs-name" style="font-size:12.5px;">${esc(m.file_name)}</div>
+                  <div class="fs-sub">${fmtBytes(m.file_size)}</div>
+                </div>
+                <a class="btn btn-primary btn-sm" href="${fileUrl}" download="${esc(m.file_name)}">Tải về</a>
+              </div>`;
+          }
+          const textHtml = m.text
+            ? (m.is_url
+                ? `<div class="bubble-body"><a href="${esc(m.text)}" target="_blank" style="color:inherit;text-decoration:underline;">${esc(m.text)}</a></div>`
+                : `<div class="bubble-body">${esc(m.text)}</div>`)
+            : "";
+
+          return `
+            <div class="bubble ${mine ? "mine" : ""}">
+              <div class="bubble-meta">
+                <strong>${esc(m.sender_name || "Thiết bị")}</strong>
+                <span>${fmtTime(m.timestamp)}</span>
+              </div>
+              ${textHtml}
+              ${mediaHtml}
+              <div class="flow-msg-actions">
+                ${m.text ? `<button class="flow-act-btn" data-flow-copy="${esc(m.id)}">Sao chép</button>` : ""}
+                <button class="flow-act-btn" data-flow-del="${esc(m.id)}">Xóa</button>
+              </div>
+            </div>`;
+        })
+        .join("");
+      box.scrollTop = box.scrollHeight;
+      return;
+    }
+
     if (state.chatMode === "lan") {
       const ch = state.activeLanChannel;
       const peer = state.peers.find((p) => p.device_id === ch);
@@ -1307,6 +1416,11 @@
           state.meshDevices = data.devices || [];
           renderPeers();
           renderMeshRemoteAndroid();
+          renderFlowParticipants();
+        } else if (type === "flow_updated") {
+          state.flowMessages = data.messages || state.flowMessages;
+          if (state.chatMode === "flow") await renderChatStream();
+          if (data.latest && data.latest.sender_id !== state.config.device_id && state.config.sound_chat) playCue("chat");
         } else if (type === "offline_queue_updated") {
           state.offlineQueue = data.items || [];
           renderOfflineQueue();
@@ -1644,10 +1758,63 @@
       btn.addEventListener("click", async () => {
         state.chatMode = btn.dataset.chatMode;
         document.querySelectorAll("[data-chat-mode]").forEach((b) => b.classList.toggle("active", b.dataset.chatMode === state.chatMode));
+        $("chatRailFlow").classList.toggle("hidden", state.chatMode !== "flow");
         $("chatRailLan").classList.toggle("hidden", state.chatMode !== "lan");
         $("chatRailRemote").classList.toggle("hidden", state.chatMode !== "remote");
         await renderChatStream();
       });
+    });
+
+    $("flowAttachBtn").addEventListener("click", async () => {
+      const items = await pickLocalItems("files", $("flowAttachBtn"));
+      if (!items.length) return;
+      const cap = $("chatInput").value.trim();
+      $("chatInput").value = "";
+      const res = await apiPost("/api/flow/files", { paths: items.map((x) => x.path), caption: cap });
+      if (res.ok) {
+        state.flowMessages = res.messages || state.flowMessages;
+        await renderChatStream();
+        toast(`Đã chia sẻ ${res.count} tệp lên Flow chung`);
+      }
+    });
+
+    $("flowClearBtn").addEventListener("click", async () => {
+      if (!window.confirm("Xóa toàn bộ lịch sử Flow 3 thiết bị?")) return;
+      const res = await apiPost("/api/flow/clear");
+      if (res.ok) {
+        state.flowMessages = [];
+        await renderChatStream();
+      }
+    });
+
+    $("chatStream").addEventListener("click", async (e) => {
+      const copyBtn = e.target.closest("[data-flow-copy]");
+      if (copyBtn) {
+        const msg = (state.flowMessages || []).find((m) => m.id === copyBtn.dataset.flowCopy);
+        if (msg && msg.text) {
+          navigator.clipboard?.writeText(msg.text);
+          toast("Đã sao chép nội dung");
+        }
+        return;
+      }
+      const delBtn = e.target.closest("[data-flow-del]");
+      if (delBtn) {
+        const res = await apiPost("/api/flow/delete", { id: delBtn.dataset.flowDel });
+        if (res.ok) {
+          state.flowMessages = res.messages || [];
+          await renderChatStream();
+        }
+      }
+    });
+
+    bindDropZone("chatStream", async (items) => {
+      if (state.chatMode !== "flow") return;
+      const res = await apiPost("/api/flow/files", { paths: items.map((x) => x.path) });
+      if (res.ok) {
+        state.flowMessages = res.messages || state.flowMessages;
+        await renderChatStream();
+        toast(`Đã gửi ${res.count} tệp lên Flow chung`);
+      }
     });
 
     $("chatLanToggle").addEventListener("change", (e) => saveConfig({ chat_lan_enabled: e.target.checked }));
@@ -1687,7 +1854,16 @@
       const text = input.value.trim();
       if (!text) return;
 
-      if (state.chatMode === "lan") {
+      if (state.chatMode === "flow") {
+        input.value = "";
+        const res = await apiPost("/api/flow/text", { text });
+        if (res.ok) {
+          state.flowMessages = res.messages || state.flowMessages;
+          await renderChatStream();
+        } else {
+          toast(res.error || "Không thể gửi tin nhắn Flow");
+        }
+      } else if (state.chatMode === "lan") {
         input.value = "";
         const res = await apiPost("/api/chat/lan/send", { channel_id: state.activeLanChannel, text });
         if (!res.ok) toast(res.error || "Gửi tin LAN thất bại");
@@ -2010,7 +2186,78 @@
       if (dl) {
         const entry = state.phoneFsEntries[Number(dl.dataset.pfsDl)];
         if (entry) downloadPhoneEntries([entry.path]);
+        return;
       }
+      const ren = e.target.closest("[data-pfs-rename]");
+      if (ren) {
+        const entry = state.phoneFsEntries[Number(ren.dataset.pfsRename)];
+        if (!entry) return;
+        const nextName = window.prompt("Nhập tên mới:", entry.name);
+        if (!nextName || !nextName.trim() || nextName.trim() === entry.name) return;
+        apiPost("/api/phone-fs/rename", {
+          phone_id: state.activePhoneFsId,
+          path: entry.path,
+          new_name: nextName.trim(),
+        }).then((res) => {
+          toast(res.ok ? `Đã đổi tên thành "${res.name}"` : (res.error || "Không thể đổi tên"));
+          if (res.ok) loadPhoneFsDir(state.activePhoneFsId, state.activePhoneFsPath);
+        });
+        return;
+      }
+      const cut = e.target.closest("[data-pfs-cut]");
+      if (cut) {
+        const entry = state.phoneFsEntries[Number(cut.dataset.pfsCut)];
+        if (!entry) return;
+        state.phoneFsClip = { phoneId: state.activePhoneFsId, mode: "move", path: entry.path, name: entry.name };
+        renderPhoneFsClipBar();
+        toast(`Đã cắt "${entry.name}" — mở thư mục đích và bấm Dán vào đây`);
+        return;
+      }
+      const cp = e.target.closest("[data-pfs-copy]");
+      if (cp) {
+        const entry = state.phoneFsEntries[Number(cp.dataset.pfsCopy)];
+        if (!entry) return;
+        state.phoneFsClip = { phoneId: state.activePhoneFsId, mode: "copy", path: entry.path, name: entry.name };
+        renderPhoneFsClipBar();
+        toast(`Đã sao chép "${entry.name}" — mở thư mục đích và bấm Dán vào đây`);
+        return;
+      }
+      const del = e.target.closest("[data-pfs-del]");
+      if (del) {
+        const entry = state.phoneFsEntries[Number(del.dataset.pfsDel)];
+        if (!entry) return;
+        if (!window.confirm(`Xóa "${entry.name}" khỏi bộ nhớ điện thoại?`)) return;
+        apiPost("/api/phone-fs/delete", {
+          phone_id: state.activePhoneFsId,
+          path: entry.path,
+        }).then((res) => {
+          toast(res.ok ? `Đã xóa "${entry.name}"` : (res.error || "Không thể xóa mục này"));
+          if (res.ok) loadPhoneFsDir(state.activePhoneFsId, state.activePhoneFsPath);
+        });
+      }
+    });
+
+    $("phoneFsPasteBtn").addEventListener("click", async () => {
+      if (!state.phoneFsClip || state.phoneFsClip.phoneId !== state.activePhoneFsId) return;
+      const ep = state.phoneFsClip.mode === "move" ? "/api/phone-fs/move" : "/api/phone-fs/copy";
+      const res = await apiPost(ep, {
+        phone_id: state.activePhoneFsId,
+        src: state.phoneFsClip.path,
+        dest_dir: state.activePhoneFsPath || "",
+      });
+      if (res.ok) {
+        toast(state.phoneFsClip.mode === "move" ? `Đã di chuyển "${res.name}"` : `Đã sao chép "${res.name}"`);
+        if (state.phoneFsClip.mode === "move") state.phoneFsClip = null;
+        renderPhoneFsClipBar();
+        loadPhoneFsDir(state.activePhoneFsId, state.activePhoneFsPath);
+      } else {
+        toast(res.error || "Không thể dán vào thư mục này");
+      }
+    });
+
+    $("phoneFsClipCancelBtn").addEventListener("click", () => {
+      state.phoneFsClip = null;
+      renderPhoneFsClipBar();
     });
 
     $("filePreviewCloseBtn").addEventListener("click", () => {
@@ -2228,6 +2475,7 @@
     state.meshDevices = boot.mesh_devices || [];
     state.offlineQueue = boot.offline_queue || [];
     state.extendStatus = boot.extend || state.extendStatus;
+    state.flowMessages = boot.flow_messages || [];
     state.chatLanChannels = boot.chat_lan || { __lan_room__: [] };
     state.chatRemote = boot.chat_remote || state.chatRemote;
 

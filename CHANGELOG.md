@@ -2,6 +2,14 @@
 
 All notable changes to **LEHA AirLink** are documented in this file.
 
+## [1.2.0] - 2026-12-16
+
+### Added
+- **Unified 3-Device Flow Chat (`leha_airlink/flow_chat.py`, `FlowChatTab.kt`):** Persistent multi-device timeline synchronized across Windows PCs, Android smartphones, and tablets with text messages, clickable links, inline image thumbnails, file attachments, 1-tap Gallery saving, and message deletion.
+- **Full Two-Way File Manager CRUD (`leha_airlink/fs_explorer.py`, `PhoneFileServer.kt`, `FileBrowserTab.kt`):** Added `mkdir`, `rename`, `move` (cut/paste), `copy` (copy/paste), and `delete` operations across PC-to-Phone, Phone-to-PC, and direct Android-to-Android storage (port `53413`).
+- **Windows Recycle Bin & Path Guard:** Deleting PC items from remote devices moves them safely to the Windows Recycle Bin (`SHFileOperationW` `FOF_ALLOWUNDO`) while strictly blocking operations on drive roots, home root, and critical Windows directories.
+- **5-Tab Android Navigation (`MainActivity.kt`):** Clean white Material 3 bottom bar (`Flow`, `Truyền tệp`, `Duyệt tệp`, `Remote`, `Thiết bị`) with zero lavender tint and transparent active indicator.
+
 ## [1.1.1] - 2026-12-16
 
 ### Fixed

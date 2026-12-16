@@ -251,6 +251,14 @@ object PhoneFileServer {
                         handleUpload(input, out, params["dir"] ?: "", params["name"] ?: "file.bin", contentLength)
                     method == "POST" && path == "/api/fs/mkdir" ->
                         handleMkdir(out, params["dir"] ?: "", params["name"] ?: "")
+                    method == "POST" && path == "/api/fs/rename" ->
+                        handleRename(out, params["path"] ?: "", params["new_name"] ?: "")
+                    method == "POST" && path == "/api/fs/move" ->
+                        handleMove(out, params["src"] ?: "", params["dest_dir"] ?: "")
+                    method == "POST" && path == "/api/fs/copy" ->
+                        handleCopy(out, params["src"] ?: "", params["dest_dir"] ?: "")
+                    method == "POST" && path == "/api/fs/delete" ->
+                        handleDelete(out, params["path"] ?: "")
                     method == "GET" && path == "/api/remote/mjpeg" ->
                         handleAndroidMjpegStream(out)
                     method == "POST" && path == "/api/remote/input" ->
@@ -497,6 +505,128 @@ object PhoneFileServer {
             else -> false
         }
         sendJson(out, if (ok) 200 else 400, JSONObject().put("ok", ok))
+    }
+
+
+    private fun uniqueChild(parent: File, rawName: String): File {
+        val safe = sanitizeName(rawName)
+        var dest = File(parent, safe)
+        if (!dest.exists()) return dest
+        val dot = safe.lastIndexOf('.')
+        val stem = if (dot > 0) safe.substring(0, dot) else safe
+        val ext = if (dot > 0) safe.substring(dot) else ""
+        var idx = 2
+        while (dest.exists()) {
+            dest = File(parent, "$stem ($idx)$ext")
+            idx += 1
+        }
+        return dest
+    }
+
+    private fun copyRecursive(src: File, dst: File) {
+        if (src.isDirectory) {
+            if (!dst.exists()) dst.mkdirs()
+            val children = src.listFiles() ?: return
+            for (child in children) {
+                copyRecursive(child, File(dst, child.name))
+            }
+        } else {
+            src.copyTo(dst, overwrite = true)
+        }
+    }
+
+    private fun handleRename(out: OutputStream, relPath: String, newName: String) {
+        val base = rootDir().canonicalFile
+        val target = resolveSafe(relPath)
+        if (target == null || !target.exists() || target == base) {
+            sendJson(out, 400, JSONObject().put("ok", false).put("error", "Invalid item for rename"))
+            return
+        }
+        val safe = sanitizeName(newName)
+        val parent = target.parentFile
+        if (parent == null) {
+            sendJson(out, 400, JSONObject().put("ok", false).put("error", "Cannot resolve parent folder"))
+            return
+        }
+        val dest = File(parent, safe)
+        if (dest.exists() && dest != target) {
+            sendJson(out, 409, JSONObject().put("ok", false).put("error", "Name already exists"))
+            return
+        }
+        if (target.renameTo(dest)) {
+            sendJson(out, 200, JSONObject().put("ok", true).put("name", dest.name))
+        } else {
+            sendJson(out, 500, JSONObject().put("ok", false).put("error", "Rename failed"))
+        }
+    }
+
+    private fun handleMove(out: OutputStream, srcRel: String, destDirRel: String) {
+        val base = rootDir().canonicalFile
+        val src = resolveSafe(srcRel)
+        val destDir = resolveSafe(destDirRel)
+        if (src == null || !src.exists() || src == base) {
+            sendJson(out, 400, JSONObject().put("ok", false).put("error", "Source item not found"))
+            return
+        }
+        if (destDir == null || !destDir.isDirectory) {
+            sendJson(out, 400, JSONObject().put("ok", false).put("error", "Destination directory invalid"))
+            return
+        }
+        if (src.isDirectory && (destDir == src || destDir.path.startsWith(src.path + File.separator))) {
+            sendJson(out, 400, JSONObject().put("ok", false).put("error", "Cannot move folder into itself"))
+            return
+        }
+        val dest = uniqueChild(destDir, src.name)
+        try {
+            if (src.renameTo(dest)) {
+                sendJson(out, 200, JSONObject().put("ok", true).put("name", dest.name))
+                return
+            }
+            copyRecursive(src, dest)
+            src.deleteRecursively()
+            sendJson(out, 200, JSONObject().put("ok", true).put("name", dest.name))
+        } catch (ex: Exception) {
+            sendJson(out, 500, JSONObject().put("ok", false).put("error", ex.message ?: "Move failed"))
+        }
+    }
+
+    private fun handleCopy(out: OutputStream, srcRel: String, destDirRel: String) {
+        val src = resolveSafe(srcRel)
+        val destDir = resolveSafe(destDirRel)
+        if (src == null || !src.exists()) {
+            sendJson(out, 400, JSONObject().put("ok", false).put("error", "Source item not found"))
+            return
+        }
+        if (destDir == null || !destDir.isDirectory) {
+            sendJson(out, 400, JSONObject().put("ok", false).put("error", "Destination directory invalid"))
+            return
+        }
+        if (src.isDirectory && (destDir == src || destDir.path.startsWith(src.path + File.separator))) {
+            sendJson(out, 400, JSONObject().put("ok", false).put("error", "Cannot copy folder into itself"))
+            return
+        }
+        val dest = uniqueChild(destDir, src.name)
+        try {
+            copyRecursive(src, dest)
+            sendJson(out, 200, JSONObject().put("ok", true).put("name", dest.name))
+        } catch (ex: Exception) {
+            sendJson(out, 500, JSONObject().put("ok", false).put("error", ex.message ?: "Copy failed"))
+        }
+    }
+
+    private fun handleDelete(out: OutputStream, relPath: String) {
+        val base = rootDir().canonicalFile
+        val target = resolveSafe(relPath)
+        if (target == null || !target.exists() || target == base) {
+            sendJson(out, 400, JSONObject().put("ok", false).put("error", "Invalid item for deletion"))
+            return
+        }
+        val deleted = if (target.isDirectory) target.deleteRecursively() else target.delete()
+        if (deleted) {
+            sendJson(out, 200, JSONObject().put("ok", true))
+        } else {
+            sendJson(out, 500, JSONObject().put("ok", false).put("error", "Delete failed"))
+        }
     }
 
 }

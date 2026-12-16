@@ -1,6 +1,6 @@
 [project]
 name = "leha-airlink"
-version = "1.1.1"
+version = "1.2.0"
 description = "High-speed local network file transfer, mobile QR bridge, and E2EE messaging suite."
 readme = "README.md"
 license = { text = "Apache-2.0" }

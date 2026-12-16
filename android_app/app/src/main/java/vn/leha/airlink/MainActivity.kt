@@ -530,13 +530,13 @@ fun LehaAirLinkAppRoot() {
 
     // Persistent MJPEG preview stream when active inline on Remote PC tab (pauses when fullscreen modal is open)
     LaunchedEffect(liveScreenEnabled, showFullscreenRemote, selectedTab, bridgeUrl, remotePreset, remoteMonitor) {
-        if (!liveScreenEnabled || showFullscreenRemote || selectedTab != 2 || bridgeUrl.isBlank()) return@LaunchedEffect
-        while (liveScreenEnabled && !showFullscreenRemote && selectedTab == 2) {
+        if (!liveScreenEnabled || showFullscreenRemote || selectedTab != 3 || bridgeUrl.isBlank()) return@LaunchedEffect
+        while (liveScreenEnabled && !showFullscreenRemote && selectedTab == 3) {
             LanBridgeClient.streamMjpegFrames(
                 bridgeUrl = bridgeUrl,
                 preset = remotePreset,
                 monitorId = remoteMonitor,
-                isActive = { liveScreenEnabled && !showFullscreenRemote && selectedTab == 2 },
+                isActive = { liveScreenEnabled && !showFullscreenRemote && selectedTab == 3 },
                 onFrame = { bmp -> screenBitmap = bmp }
             )
             delay(500)
@@ -765,10 +765,11 @@ fun LehaAirLinkAppRoot() {
                     tonalElevation = 0.dp
                 ) {
                     val navItems = listOf(
-                        Triple(0, "Truyền tệp", Icons.Outlined.SwapVert),
-                        Triple(1, "Duyệt PC", Icons.Outlined.FolderOpen),
-                        Triple(2, "Remote PC", Icons.Outlined.Devices),
-                        Triple(3, "Chia sẻ ĐT", Icons.Outlined.Smartphone)
+                        Triple(0, "Flow", Icons.Outlined.Forum),
+                        Triple(1, "Truyền tệp", Icons.Outlined.SwapVert),
+                        Triple(2, "Duyệt tệp", Icons.Outlined.FolderOpen),
+                        Triple(3, "Remote", Icons.Outlined.Devices),
+                        Triple(4, "Thiết bị", Icons.Outlined.Smartphone)
                     )
                     navItems.forEach { (idx, label, icon) ->
                         val active = selectedTab == idx
@@ -776,13 +777,7 @@ fun LehaAirLinkAppRoot() {
                             selected = active,
                             onClick = {
                                 selectedTab = idx
-                                if (idx == 1 && bridgeUrl.isNotBlank()) {
-                                    scope.launch {
-                                        pcLoading = true
-                                        LanBridgeClient.fetchPcDirectory(bridgeUrl, pcPath, pcSearch).onSuccess { pcEntries = it.second }
-                                        pcLoading = false
-                                    }
-                                } else if (idx == 2 && bridgeUrl.isNotBlank()) {
+                                if (idx == 3 && bridgeUrl.isNotBlank()) {
                                     scope.launch { clipItems = LanBridgeClient.fetchClipboard(bridgeUrl) }
                                 }
                             },
@@ -815,8 +810,22 @@ fun LehaAirLinkAppRoot() {
                 .padding(innerPadding)
         ) {
             when (selectedTab) {
-                /* ==================== TAB 1: TRANSFERS ==================== */
+                /* ==================== TAB 0: SAMSUNG FLOW 3-DEVICE CHAT ==================== */
                 0 -> {
+                    FlowChatTab(
+                        bridgeUrl = bridgeUrl,
+                        pcName = pcName,
+                        isConnected = isConnected,
+                        meshDevices = meshDevices,
+                        onRequestConnect = {
+                            manualUrlDraft = bridgeUrl
+                            showConnectModal = true
+                        }
+                    )
+                }
+
+                /* ==================== TAB 1: TRANSFERS ==================== */
+                1 -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(16.dp),
@@ -1095,176 +1104,18 @@ fun LehaAirLinkAppRoot() {
                     }
                 }
 
-                /* ==================== TAB 2: PC EXPLORER ==================== */
-                1 -> {
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        LehaCard(radius = 12, contentPadding = PaddingValues(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (pcPath.isNotEmpty()) {
-                                    OutlinedIconButton(
-                                        onClick = {
-                                            val norm = pcPath.replace("\\", "/").trimEnd('/')
-                                            val idx = norm.lastIndexOf('/')
-                                            pcPath = if (idx > 2) norm.substring(0, idx) else ""
-                                            pcSearch = ""
-                                            scope.launch {
-                                                pcLoading = true
-                                                LanBridgeClient.fetchPcDirectory(bridgeUrl, pcPath, "").onSuccess { pcEntries = it.second }
-                                                pcLoading = false
-                                            }
-                                        },
-                                        modifier = Modifier.size(40.dp),
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, ColorBorder),
-                                        colors = IconButtonDefaults.outlinedIconButtonColors(
-                                            containerColor = ColorCard,
-                                            contentColor = ColorTextPrimary
-                                        )
-                                    ) {
-                                        Icon(Icons.Outlined.ArrowBack, contentDescription = "Quay lại", modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                                OutlinedTextField(
-                                    value = pcSearch,
-                                    onValueChange = {
-                                        pcSearch = it
-                                        scope.launch {
-                                            LanBridgeClient.fetchPcDirectory(bridgeUrl, pcPath, pcSearch).onSuccess { res -> pcEntries = res.second }
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(10.dp),
-                                    placeholder = { Text(if (pcPath.isEmpty()) "Tìm ổ đĩa/thư mục..." else "Tìm tệp...", fontSize = 13.sp, color = ColorTextSecondary) },
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = ColorTeal,
-                                        unfocusedBorderColor = ColorBorder,
-                                        focusedContainerColor = ColorBg,
-                                        unfocusedContainerColor = ColorBg
-                                    )
-                                )
-                                if (pcPath.isNotEmpty()) {
-                                    OutlinedIconButton(
-                                        onClick = { pcFolderUploadPicker.launch(arrayOf("*/*")) },
-                                        modifier = Modifier.size(40.dp),
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, ColorBorder),
-                                        colors = IconButtonDefaults.outlinedIconButtonColors(
-                                            containerColor = ColorCard,
-                                            contentColor = ColorTeal
-                                        )
-                                    ) {
-                                        Icon(Icons.Outlined.UploadFile, contentDescription = "Gửi vào đây", modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-                        }
-
-                        if (pcLoading) {
-                            Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = ColorTeal, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
-                            }
-                        } else if (pcEntries.isEmpty()) {
-                            LehaCard {
-                                Text(
-                                    if (isConnected) "Thư mục trống." else "Chưa kết nối máy tính.",
-                                    fontSize = 13.sp,
-                                    color = ColorTextSecondary
-                                )
-                            }
-                        } else {
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(pcEntries, key = { it.path }) { entry ->
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                if (entry.isDir) {
-                                                    pcPath = entry.path
-                                                    pcSearch = ""
-                                                    scope.launch {
-                                                        pcLoading = true
-                                                        LanBridgeClient.fetchPcDirectory(bridgeUrl, pcPath, "").onSuccess { pcEntries = it.second }
-                                                        pcLoading = false
-                                                    }
-                                                } else {
-                                                    val viewUrl = LanBridgeClient.buildPcFileUrl(bridgeUrl, entry.path, inline = true)
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(viewUrl)))
-                                                }
-                                            },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = ColorCard,
-                                        border = BorderStroke(1.dp, ColorBorder)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                                Icon(
-                                                    imageVector = if (entry.isDir) Icons.Outlined.Folder else Icons.Outlined.Description,
-                                                    contentDescription = null,
-                                                    tint = if (entry.isDir) ColorFolderAmber else ColorTeal,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                                Spacer(Modifier.width(10.dp))
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        entry.name,
-                                                        fontSize = 13.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = ColorTextPrimary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        if (entry.isDir) "Thư mục" else formatFileSize(entry.size),
-                                                        fontSize = 11.5.sp,
-                                                        color = ColorTextSecondary
-                                                    )
-                                                }
-                                            }
-                                            if (!entry.isDir) {
-                                                IconButton(
-                                                    onClick = {
-                                                        val dl = LanBridgeClient.buildPcFileUrl(bridgeUrl, entry.path, inline = false)
-                                                        scope.launch {
-                                                            val r = LanBridgeClient.downloadAndSaveToGallery(context, dl, entry.name)
-                                                            Toast.makeText(
-                                                                context,
-                                                                if (r.isSuccess) "Đã lưu: ${r.getOrDefault(entry.name)}" else "Lỗi tải tệp",
-                                                                Toast.LENGTH_SHORT
-                                                            ).show()
-                                                        }
-                                                    },
-                                                    modifier = Modifier.size(34.dp)
-                                                ) {
-                                                    Icon(
-                                                        Icons.Outlined.Download,
-                                                        contentDescription = "Tải về",
-                                                        tint = ColorTeal,
-                                                        modifier = Modifier.size(19.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                /* ==================== TAB 2: MULTI-DEVICE FILE MANAGER ==================== */
+                2 -> {
+                    FileBrowserTab(
+                        bridgeUrl = bridgeUrl,
+                        pcName = pcName,
+                        isConnected = isConnected,
+                        meshDevices = meshDevices
+                    )
                 }
 
                 /* ==================== TAB 3: REMOTE PC FULL + WOL + CLIPBOARD ==================== */
-                2 -> {
+                3 -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(16.dp),
@@ -1713,7 +1564,7 @@ fun LehaAirLinkAppRoot() {
                 }
 
                 /* ==================== TAB 4: PHONE STORAGE ==================== */
-                3 -> {
+                4 -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(16.dp),

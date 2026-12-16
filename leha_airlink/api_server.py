@@ -29,6 +29,7 @@ from .config import ConfigManager
 from .discovery import PeerDiscovery
 from .events import EventBus
 from .extend_display import ExtendDisplayManager
+from .flow_chat import FlowChatManager
 from .fs_explorer import PCFileExplorer, PhoneExplorerHub
 from .mesh import MeshDeviceRegistry, OfflineQueueManager
 from .mobile_server import MobileBridgeServer
@@ -86,6 +87,7 @@ class LocalAPIServer:
         mesh: MeshDeviceRegistry,
         offline_queue: OfflineQueueManager,
         extend_display: ExtendDisplayManager,
+        flow_chat: FlowChatManager,
         web_dir: Path,
         on_shutdown: Callable[[], None],
         on_focus_window: Optional[Callable[[], None]] = None,
@@ -104,6 +106,7 @@ class LocalAPIServer:
         self._mesh = mesh
         self._offline = offline_queue
         self._extend = extend_display
+        self._flow = flow_chat
         self._web_dir = web_dir
         self._app_root = web_dir.parent
         self._on_shutdown = on_shutdown
@@ -241,6 +244,7 @@ class LocalAPIServer:
                             "mesh_devices": api._mesh.list_devices(include_self=True),
                             "offline_queue": api._offline.list_queue(),
                             "extend": api._extend.get_status(),
+                            "flow_messages": api._flow.list_messages(),
                             "shared_items": api.pop_pending_shared_items(),
                         },
                     )
@@ -258,6 +262,7 @@ class LocalAPIServer:
                             "tunnel": api._tunnel.get_state(),
                             "mesh_devices": api._mesh.list_devices(include_self=True),
                             "offline_queue": api._offline.list_queue(),
+                            "flow_messages": api._flow.list_messages(),
                             "shared_items": api.pop_pending_shared_items(),
                         },
                     )
@@ -311,6 +316,31 @@ class LocalAPIServer:
                     self.send_header("Content-Type", mime or "image/jpeg")
                     self.send_header("Content-Length", str(len(raw)))
                     self.send_header("Cache-Control", "private, max-age=300")
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+
+                if path == "/api/flow/messages":
+                    self._send_json(200, {"ok": True, "messages": api._flow.list_messages()})
+                    return
+
+                if path.startswith("/api/flow/file/"):
+                    mid = path.split("/")[-1]
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    inline = (qs.get("inline") or ["0"])[0] == "1"
+                    att = api._flow.get_attachment(mid)
+                    if not att:
+                        self._send_json(404, {"ok": False, "error": "Attachment not found"})
+                        return
+                    fpath, fname, mime = att
+                    raw = fpath.read_bytes()
+                    disp = "inline" if inline else "attachment"
+                    quoted = urllib.parse.quote(fname)
+                    self.send_response(200)
+                    self.send_header("Content-Type", mime)
+                    self.send_header("Content-Disposition", f"{disp}; filename*=UTF-8''{quoted}")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Cache-Control", "private, max-age=120")
                     self.end_headers()
                     self.wfile.write(raw)
                     return
@@ -584,6 +614,46 @@ class LocalAPIServer:
                         tdir = body.get("target_dir", "")
                         lpaths = body.get("paths") or []
                         res = api._phone_hub.push_paths_to_phone(pid, tdir, lpaths)
+                        self._send_json(200 if res.get("ok") else 400, res)
+                        return
+
+                    if path == "/api/flow/text":
+                        msg = api._flow.post_text(body.get("text", ""))
+                        self._send_json(200 if msg else 400, {"ok": bool(msg), "message": msg, "messages": api._flow.list_messages()})
+                        return
+
+                    if path == "/api/flow/files":
+                        posted = api._flow.post_local_paths(body.get("paths") or [], caption=body.get("caption", ""))
+                        self._send_json(200 if posted else 400, {"ok": bool(posted), "count": len(posted), "messages": api._flow.list_messages()})
+                        return
+
+                    if path == "/api/flow/delete":
+                        ok = api._flow.delete_message(body.get("id", ""))
+                        self._send_json(200, {"ok": ok, "messages": api._flow.list_messages()})
+                        return
+
+                    if path == "/api/flow/clear":
+                        api._flow.clear_history()
+                        self._send_json(200, {"ok": True, "messages": []})
+                        return
+
+                    if path == "/api/phone-fs/rename":
+                        res = api._phone_hub.rename_on_phone(body.get("phone_id", ""), body.get("path", ""), body.get("new_name", ""))
+                        self._send_json(200 if res.get("ok") else 400, res)
+                        return
+
+                    if path == "/api/phone-fs/move":
+                        res = api._phone_hub.move_on_phone(body.get("phone_id", ""), body.get("src", ""), body.get("dest_dir", ""))
+                        self._send_json(200 if res.get("ok") else 400, res)
+                        return
+
+                    if path == "/api/phone-fs/copy":
+                        res = api._phone_hub.copy_on_phone(body.get("phone_id", ""), body.get("src", ""), body.get("dest_dir", ""))
+                        self._send_json(200 if res.get("ok") else 400, res)
+                        return
+
+                    if path == "/api/phone-fs/delete":
+                        res = api._phone_hub.delete_on_phone(body.get("phone_id", ""), body.get("path", ""))
                         self._send_json(200 if res.get("ok") else 400, res)
                         return
 

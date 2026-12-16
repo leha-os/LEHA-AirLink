@@ -320,8 +320,16 @@
     <div id="paneBrowsePc" class="card hidden">
       <div class="crumbs" id="pcCrumbs"></div>
       <div class="row">
-        <input type="text" id="pcSearch" class="search-in" placeholder="Tìm tệp hoặc thư mục trong mục hiện tại..." />
-        <button class="btn btn-soft btn-sm hidden" id="pcUploadHereBtn">+ Gửi vào đây</button>
+        <input type="text" id="pcSearch" class="search-in" placeholder="Tìm tệp hoặc thư mục..." />
+        <button class="btn btn-outline btn-sm hidden" id="pcMkdirBtn">+ Thư mục</button>
+        <button class="btn btn-soft btn-sm hidden" id="pcUploadHereBtn">+ Gửi vào</button>
+      </div>
+      <div id="pcClipBar" class="entry-row hidden" style="background:var(--brand-soft);border-color:var(--brand-border);">
+        <div id="pcClipLabel" class="meta" style="color:var(--ink);font-weight:700;"></div>
+        <div class="row-wrap">
+          <button class="btn btn-primary btn-sm" id="pcPasteBtn">Dán vào đây</button>
+          <button class="btn btn-outline btn-sm" id="pcClipCancelBtn">Hủy</button>
+        </div>
       </div>
       <input type="file" id="pcFolderUploadIn" multiple class="hidden" />
       <div id="pcUploadStatus" style="display:flex;flex-direction:column;gap:6px;"></div>
@@ -580,6 +588,8 @@
         const body = $("pcBrowserBody");
         const crumbs = $("pcCrumbs");
         $("pcUploadHereBtn").classList.toggle("hidden", !pathStr);
+        $("pcMkdirBtn").classList.toggle("hidden", !pathStr);
+        syncPcClipBar();
         $("pcUploadStatus").innerHTML = "";
 
         try {
@@ -643,7 +653,12 @@
                       <div class="meta">Thư mục</div>
                     </div>
                   </div>
-                  <button class="btn btn-outline btn-sm" data-pc-nav="${esc(e.path)}">Mở</button>
+                  <div class="row-wrap">
+                    <button class="btn btn-outline btn-sm" data-pc-ren="${idx}">Sửa</button>
+                    <button class="btn btn-outline btn-sm" data-pc-cut="${idx}">Cắt</button>
+                    <button class="btn btn-outline btn-sm" data-pc-copy="${idx}">Chép</button>
+                    <button class="btn btn-danger btn-sm" data-pc-del="${idx}">Xóa</button>
+                  </div>
                 </div>`;
             }
             const dlUrl = `/api/pc/file?t=${encodeURIComponent(TOKEN)}&path=${encodeURIComponent(e.path)}&inline=0`;
@@ -664,6 +679,10 @@
                 <div class="row-wrap">
                   ${canPreview ? `<button class="btn btn-soft btn-sm" data-pc-preview="${idx}">Xem</button>` : ""}
                   <a class="btn btn-primary btn-sm" href="${dlUrl}">Tải</a>
+                  <button class="btn btn-outline btn-sm" data-pc-ren="${idx}">Sửa</button>
+                  <button class="btn btn-outline btn-sm" data-pc-cut="${idx}">Cắt</button>
+                  <button class="btn btn-outline btn-sm" data-pc-copy="${idx}">Chép</button>
+                  <button class="btn btn-danger btn-sm" data-pc-del="${idx}">Xóa</button>
                 </div>
               </div>`;
           }).join("");
@@ -1063,9 +1082,91 @@
         });
       };
 
+
+      let pcClip = null;
+      function syncPcClipBar() {
+        const show = Boolean(pcClip && currentPcPath);
+        $("pcClipBar").classList.toggle("hidden", !show);
+        if (show) {
+          $("pcClipLabel").textContent = `${pcClip.mode === "move" ? "Cắt" : "Sao chép"}: ${pcClip.name}`;
+        }
+      }
+      $("pcMkdirBtn").onclick = async () => {
+        if (!currentPcPath) return;
+        const name = window.prompt("Tên thư mục mới trên PC:");
+        if (!name || !name.trim()) return;
+        const r = await fetch(`/api/pc/mkdir?t=${encodeURIComponent(TOKEN)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dir: currentPcPath, name: name.trim() }),
+        });
+        const d = await r.json();
+        if (d.ok) loadPcDir(currentPcPath); else alert(d.error || "Không tạo được thư mục");
+      };
+      $("pcPasteBtn").onclick = async () => {
+        if (!pcClip || !currentPcPath) return;
+        const ep = pcClip.mode === "move" ? "/api/pc/move" : "/api/pc/copy";
+        const r = await fetch(`${ep}?t=${encodeURIComponent(TOKEN)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ src: pcClip.path, dest_dir: currentPcPath }),
+        });
+        const d = await r.json();
+        if (d.ok) {
+          if (pcClip.mode === "move") pcClip = null;
+          syncPcClipBar();
+          loadPcDir(currentPcPath);
+        } else {
+          alert(d.error || "Không thể dán");
+        }
+      };
+      $("pcClipCancelBtn").onclick = () => { pcClip = null; syncPcClipBar(); };
+
+      document.addEventListener("click", async (e) => {
+        const ren = e.target.closest("[data-pc-ren]");
+        if (ren) {
+          const entry = pcEntriesCache[Number(ren.dataset.pcRen)];
+          if (!entry) return;
+          const nextName = window.prompt("Nhập tên mới:", entry.name);
+          if (!nextName || !nextName.trim() || nextName.trim() === entry.name) return;
+          const r = await fetch(`/api/pc/rename?t=${encodeURIComponent(TOKEN)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: entry.path, new_name: nextName.trim() }),
+          });
+          const d = await r.json();
+          if (d.ok) loadPcDir(currentPcPath); else alert(d.error || "Không đổi tên được");
+          return;
+        }
+        const cut = e.target.closest("[data-pc-cut]");
+        if (cut) {
+          const entry = pcEntriesCache[Number(cut.dataset.pcCut)];
+          if (entry) { pcClip = { mode: "move", path: entry.path, name: entry.name }; syncPcClipBar(); }
+          return;
+        }
+        const cp = e.target.closest("[data-pc-copy]");
+        if (cp) {
+          const entry = pcEntriesCache[Number(cp.dataset.pcCopy)];
+          if (entry) { pcClip = { mode: "copy", path: entry.path, name: entry.name }; syncPcClipBar(); }
+          return;
+        }
+        const del = e.target.closest("[data-pc-del]");
+        if (del) {
+          const entry = pcEntriesCache[Number(del.dataset.pcDel)];
+          if (!entry || !window.confirm(`Xóa "${entry.name}" khỏi máy tính?`)) return;
+          const r = await fetch(`/api/pc/delete?t=${encodeURIComponent(TOKEN)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: entry.path, use_trash: true }),
+          });
+          const d = await r.json();
+          if (d.ok) loadPcDir(currentPcPath); else alert(d.error || "Không xóa được");
+        }
+      });
+
       async function loadMobChat() {
         try {
-          const r = await fetch(`/api/chat?t=${encodeURIComponent(TOKEN)}`, { cache: "no-store" });
+          const r = await fetch(`/api/flow/messages?t=${encodeURIComponent(TOKEN)}`, { cache: "no-store" });
           const d = await r.json();
           const msgs = d.messages || [];
           const box = $("mobChatBox");
@@ -1082,7 +1183,7 @@
         const txt = inp.value.trim();
         if (!txt) return;
         inp.value = "";
-        await fetch(`/api/chat?t=${encodeURIComponent(TOKEN)}`, {
+        await fetch(`/api/flow/text?t=${encodeURIComponent(TOKEN)}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: txt }),

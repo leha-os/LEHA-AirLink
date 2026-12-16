@@ -1,6 +1,6 @@
 # LEHA AirLink
 
-**Version:** `1.1.1` | **License:** Apache License 2.0 (`Copyright (c) 2026 LEHA`)
+**Version:** `1.2.0` | **License:** Apache License 2.0 (`Copyright (c) 2026 LEHA`)
 
 LEHA AirLink is a multi-device local-network synchronization, file transfer, remote desktop, and extended display suite built for Windows desktops and Android phones/tablets.
 
@@ -8,6 +8,8 @@ LEHA AirLink is a multi-device local-network synchronization, file transfer, rem
 
 ## Core Capabilities
 
+- **Unified 3-Device Flow Chat (`leha_airlink/flow_chat.py`, `FlowChatTab.kt`):** Persistent cross-device timeline synchronizing text, clickable URLs, inline image previews, and downloadable files across PC, phone, and tablet simultaneously.
+- **Full Two-Way File Manager CRUD:** Create folders, rename, cut/move, copy/paste, upload, download, and delete (with Windows Recycle Bin support and system-path protection) across PC, phone, and tablet storage.
 - **3+ Device Mesh Synchronization:** Simultaneous discovery and stateful synchronization across Windows PCs, Android smartphones, and tablets (`UDP 53410`, `TCP 53411`, `HTTP 53412/53413`).
 - **High-Throughput Streaming Transfers:** 1 MB TCP streaming frames with `TCP_NODELAY` and 4 MB socket buffers on desktop; 512 KB buffers with 3x concurrent pipelines on Android, auto-saving incoming media directly into the system Gallery via `MediaStore`.
 - **Store-and-Forward Offline Delivery:** Queue files to offline peers from either desktop or Android; pending payloads are automatically delivered and surfaced via native notifications the moment the target comes online.
@@ -41,9 +43,5 @@ LEHA AirLink is a multi-device local-network synchronization, file transfer, rem
 4. Optional standalone binary: run `BUILD_WINDOWS_EXE.bat` to produce `dist/LEHA_AirLink.exe`.
 
 ### Android Client (Phone & Tablet)
-- **GitHub Actions CI:** Push the extracted root directly to a repository and run **Build LEHA AirLink v1.1.1 (Windows EXE & Android APK)** under the **Actions** tab to download both `LEHA_AirLink.exe` and `LEHA_AirLink_v1.1.1.apk`.
+- **GitHub Actions CI:** Push the extracted root directly to a repository and run **Build LEHA AirLink v1.2.0 (Windows EXE & Android APK)** under the **Actions** tab to download both `LEHA_AirLink.exe` and `LEHA_AirLink_v1.2.0.apk`.
 - **Local Build:** Open `android_app/` in Android Studio (JDK 17, API 34) or run `android_app/build_apk.bat`.
-
----
-
-Personal project by Le Ha

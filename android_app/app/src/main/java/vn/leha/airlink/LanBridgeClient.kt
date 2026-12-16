@@ -49,6 +49,21 @@ data class PcEntryItem(
 
 
 
+
+data class FlowMessageItem(
+    val id: String,
+    val kind: String, // "text" | "image" | "video" | "file"
+    val senderId: String,
+    val senderName: String,
+    val senderType: String,
+    val text: String,
+    val isUrl: Boolean,
+    val hasFile: Boolean,
+    val fileName: String,
+    val fileSize: Long,
+    val timestamp: Double
+)
+
 data class MeshDeviceItem(
     val deviceId: String,
     val name: String,
@@ -281,7 +296,7 @@ object LanBridgeClient {
             val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000
                 readTimeout = 90000
-                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.1.1")
+                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.2.0")
             }
             val totalLen = conn.contentLengthLong
             val ext = fileName.substringAfterLast('.', "").lowercase()
@@ -583,7 +598,7 @@ object LanBridgeClient {
                 doOutput = true
                 connectTimeout = 8000
                 readTimeout = 90000
-                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.1.1")
+                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.2.0")
                 setRequestProperty("Content-Type", "application/octet-stream")
                 if (totalSize >= 0) setFixedLengthStreamingMode(totalSize) else setChunkedStreamingMode(IO_BUFFER)
             }
@@ -666,7 +681,7 @@ object LanBridgeClient {
                 connectTimeout = 5000
                 readTimeout = 10000
                 useCaches = false
-                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.1.1")
+                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.2.0")
             }
             if (conn.responseCode !in 200..299) return@withContext
             val inp = BufferedInputStream(conn.inputStream, 256 * 1024)
@@ -1114,5 +1129,320 @@ object LanBridgeClient {
                 false
             }
         }
+
+
+    /* ==================== SAMSUNG FLOW-STYLE 3-DEVICE CHAT API ==================== */
+
+    private fun parseFlowList(arr: JSONArray?): List<FlowMessageItem> {
+        if (arr == null) return emptyList()
+        val list = ArrayList<FlowMessageItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val m = arr.getJSONObject(i)
+            list.add(
+                FlowMessageItem(
+                    id = m.optString("id", "$i"),
+                    kind = m.optString("kind", "text"),
+                    senderId = m.optString("sender_id", ""),
+                    senderName = m.optString("sender_name", "Device"),
+                    senderType = m.optString("sender_type", "pc"),
+                    text = m.optString("text", ""),
+                    isUrl = m.optBoolean("is_url", false),
+                    hasFile = m.optBoolean("has_file", false),
+                    fileName = m.optString("file_name", ""),
+                    fileSize = m.optLong("file_size", 0L),
+                    timestamp = m.optDouble("timestamp", 0.0)
+                )
+            )
+        }
+        return list
+    }
+
+    suspend fun fetchFlowMessages(bridgeUrl: String): List<FlowMessageItem> = withContext(Dispatchers.IO) {
+        try {
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext emptyList()
+            val url = "$base/api/flow/messages?t=${URLEncoder.encode(token, "UTF-8")}"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4000
+                readTimeout = 6000
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            parseFlowList(JSONObject(body).optJSONArray("messages"))
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun postFlowText(context: Context, bridgeUrl: String, text: String): List<FlowMessageItem> =
+        withContext(Dispatchers.IO) {
+            try {
+                val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext emptyList()
+                val url = "$base/api/flow/text?t=${URLEncoder.encode(token, "UTF-8")}"
+                val payload = JSONObject().apply {
+                    put("text", text)
+                    put("sender_id", getLocalDeviceId(context))
+                    put("sender_name", getLocalDeviceName())
+                    put("sender_type", getLocalDeviceType(context))
+                }
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 4000
+                    readTimeout = 6000
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                parseFlowList(JSONObject(body).optJSONArray("messages"))
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+    suspend fun uploadFlowFile(
+        context: Context,
+        bridgeUrl: String,
+        uri: Uri,
+        caption: String = ""
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext Result.failure(IllegalArgumentException("Chưa kết nối"))
+            val name = resolveDisplayName(context, uri)
+            val totalSize = resolveFileSize(context, uri)
+            val url = "$base/api/flow/upload?t=${URLEncoder.encode(token, "UTF-8")}" +
+                "&sender_id=${URLEncoder.encode(getLocalDeviceId(context), "UTF-8")}" +
+                "&sender_name=${URLEncoder.encode(getLocalDeviceName(), "UTF-8")}" +
+                "&sender_type=${URLEncoder.encode(getLocalDeviceType(context), "UTF-8")}" +
+                "&name=${URLEncoder.encode(name, "UTF-8")}" +
+                "&caption=${URLEncoder.encode(caption, "UTF-8")}"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                connectTimeout = 8000
+                readTimeout = 90000
+                setRequestProperty("Content-Type", "application/octet-stream")
+                if (totalSize >= 0) setFixedLengthStreamingMode(totalSize) else setChunkedStreamingMode(IO_BUFFER)
+            }
+            context.contentResolver.openInputStream(uri)?.use { rawIn ->
+                BufferedInputStream(rawIn, IO_BUFFER).use { inp ->
+                    BufferedOutputStream(conn.outputStream, IO_BUFFER).use { out ->
+                        inp.copyTo(out, IO_BUFFER)
+                        out.flush()
+                    }
+                }
+            } ?: return@withContext Result.failure(IllegalStateException("Không đọc được tệp"))
+            val ok = conn.responseCode in 200..299
+            conn.disconnect()
+            if (ok) Result.success(true) else Result.failure(RuntimeException("HTTP error"))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteFlowMessage(bridgeUrl: String, msgId: String): List<FlowMessageItem> =
+        withContext(Dispatchers.IO) {
+            try {
+                val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext emptyList()
+                val url = "$base/api/flow/delete?t=${URLEncoder.encode(token, "UTF-8")}"
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 4000
+                    readTimeout = 6000
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                conn.outputStream.use { it.write(JSONObject().put("id", msgId).toString().toByteArray(Charsets.UTF_8)) }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                parseFlowList(JSONObject(body).optJSONArray("messages"))
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+    fun buildFlowFileUrl(bridgeUrl: String, msgId: String, inline: Boolean): String {
+        val (base, token, _) = parseEndpoint(bridgeUrl) ?: return ""
+        return "$base/api/flow/file/${URLEncoder.encode(msgId, "UTF-8")}?t=${URLEncoder.encode(token, "UTF-8")}&inline=${if (inline) "1" else "0"}"
+    }
+
+    suspend fun fetchImageThumbnail(imageUrl: String): Bitmap? = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4000
+                readTimeout = 8000
+            }
+            if (conn.responseCode !in 200..299) {
+                conn.disconnect()
+                return@withContext null
+            }
+            val bytes = conn.inputStream.use { it.readBytes() }
+            conn.disconnect()
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > 640 || bounds.outHeight / sample > 640) sample *= 2
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /* ==================== PC FILE MANAGER CRUD ==================== */
+
+    suspend fun createPcFolder(bridgeUrl: String, parentDir: String, name: String): Pair<Boolean, String> =
+        withContext(Dispatchers.IO) {
+            postSimpleAction(bridgeUrl, "/api/pc/mkdir", JSONObject().put("dir", parentDir).put("name", name))
+        }
+
+    suspend fun renamePcEntry(bridgeUrl: String, path: String, newName: String): Pair<Boolean, String> =
+        withContext(Dispatchers.IO) {
+            postSimpleAction(bridgeUrl, "/api/pc/rename", JSONObject().put("path", path).put("new_name", newName))
+        }
+
+    suspend fun movePcEntry(bridgeUrl: String, src: String, destDir: String): Pair<Boolean, String> =
+        withContext(Dispatchers.IO) {
+            postSimpleAction(bridgeUrl, "/api/pc/move", JSONObject().put("src", src).put("dest_dir", destDir))
+        }
+
+    suspend fun copyPcEntry(bridgeUrl: String, src: String, destDir: String): Pair<Boolean, String> =
+        withContext(Dispatchers.IO) {
+            postSimpleAction(bridgeUrl, "/api/pc/copy", JSONObject().put("src", src).put("dest_dir", destDir))
+        }
+
+    suspend fun deletePcEntry(bridgeUrl: String, path: String): Pair<Boolean, String> =
+        withContext(Dispatchers.IO) {
+            postSimpleAction(bridgeUrl, "/api/pc/delete", JSONObject().put("path", path).put("use_trash", true))
+        }
+
+    /* ==================== DIRECT ANDROID PEER FILE MANAGER CRUD (PORT 53413) ==================== */
+
+    suspend fun fetchAndroidPeerDirectory(
+        targetIp: String,
+        targetPort: Int,
+        path: String = "",
+        query: String = ""
+    ): Result<List<PcEntryItem>> = withContext(Dispatchers.IO) {
+        try {
+            val url = "http://$targetIp:$targetPort/api/fs/list?path=${URLEncoder.encode(path, "UTF-8")}&q=${URLEncoder.encode(query, "UTF-8")}"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4000
+                readTimeout = 8000
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            val obj = JSONObject(body)
+            if (!obj.optBoolean("ok")) return@withContext Result.failure(RuntimeException(obj.optString("error", "Không thể đọc thư mục")))
+            val arr = obj.optJSONArray("entries") ?: JSONArray()
+            val list = ArrayList<PcEntryItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val e = arr.getJSONObject(i)
+                list.add(
+                    PcEntryItem(
+                        name = e.getString("name"),
+                        path = e.getString("path"),
+                        isDir = e.optBoolean("is_dir", false),
+                        size = e.optLong("size", 0L),
+                        category = e.optString("category", "file")
+                    )
+                )
+            }
+            Result.success(list)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun buildAndroidPeerFileUrl(targetIp: String, targetPort: Int, relPath: String): String =
+        "http://$targetIp:$targetPort/api/fs/file?path=${URLEncoder.encode(relPath, "UTF-8")}"
+
+    private suspend fun postAndroidPeerFsAction(
+        targetIp: String,
+        targetPort: Int,
+        route: String,
+        params: Map<String, String>
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        try {
+            val qs = params.entries.joinToString("&") {
+                "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}"
+            }
+            val conn = (URL("http://$targetIp:$targetPort$route?$qs").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 4000
+                readTimeout = 20000
+            }
+            conn.outputStream.use { it.write(ByteArray(0)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val resp = JSONObject(stream.bufferedReader().use { it.readText() })
+            conn.disconnect()
+            resp.optBoolean("ok", false) to (resp.optString("name").ifBlank { resp.optString("error", "Hoàn tất") })
+        } catch (e: Exception) {
+            false to (e.message ?: "Lỗi kết nối thiết bị")
+        }
+    }
+
+    suspend fun createAndroidPeerFolder(ip: String, port: Int, parentDir: String, name: String) =
+        postAndroidPeerFsAction(ip, port, "/api/fs/mkdir", mapOf("dir" to parentDir, "name" to name))
+
+    suspend fun renameAndroidPeerEntry(ip: String, port: Int, path: String, newName: String) =
+        postAndroidPeerFsAction(ip, port, "/api/fs/rename", mapOf("path" to path, "new_name" to newName))
+
+    suspend fun moveAndroidPeerEntry(ip: String, port: Int, src: String, destDir: String) =
+        postAndroidPeerFsAction(ip, port, "/api/fs/move", mapOf("src" to src, "dest_dir" to destDir))
+
+    suspend fun copyAndroidPeerEntry(ip: String, port: Int, src: String, destDir: String) =
+        postAndroidPeerFsAction(ip, port, "/api/fs/copy", mapOf("src" to src, "dest_dir" to destDir))
+
+    suspend fun deleteAndroidPeerEntry(ip: String, port: Int, path: String) =
+        postAndroidPeerFsAction(ip, port, "/api/fs/delete", mapOf("path" to path))
+
+    suspend fun uploadToAndroidPeerDir(
+        context: Context,
+        targetIp: String,
+        targetPort: Int,
+        targetDir: String,
+        uri: Uri,
+        onProgress: (Int) -> Unit = {}
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val name = resolveDisplayName(context, uri)
+            val totalSize = resolveFileSize(context, uri)
+            val url = "http://$targetIp:$targetPort/api/fs/upload?dir=${URLEncoder.encode(targetDir, "UTF-8")}&name=${URLEncoder.encode(name, "UTF-8")}"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                connectTimeout = 5000
+                readTimeout = 90000
+                setRequestProperty("Content-Type", "application/octet-stream")
+                if (totalSize >= 0) setFixedLengthStreamingMode(totalSize) else setChunkedStreamingMode(IO_BUFFER)
+            }
+            context.contentResolver.openInputStream(uri)?.use { rawIn ->
+                BufferedInputStream(rawIn, IO_BUFFER).use { inp ->
+                    BufferedOutputStream(conn.outputStream, IO_BUFFER).use { out ->
+                        val buf = ByteArray(IO_BUFFER)
+                        var sent = 0L
+                        var n: Int
+                        while (inp.read(buf).also { n = it } != -1) {
+                            out.write(buf, 0, n)
+                            sent += n
+                            if (totalSize > 0) onProgress(((sent * 100) / totalSize).toInt().coerceIn(0, 100))
+                        }
+                        out.flush()
+                    }
+                }
+            } ?: return@withContext Result.failure(IllegalStateException("Không đọc được tệp"))
+            val ok = conn.responseCode in 200..299
+            conn.disconnect()
+            if (ok) { onProgress(100); Result.success(name) } else Result.failure(RuntimeException("Từ chối ghi tệp"))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
 }

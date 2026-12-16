@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LEHA AirLink v1.1.1</title>
+  <title>LEHA AirLink v1.2.0</title>
   <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico?v=1" />
   <link rel="icon" type="image/png" sizes="512x512" href="/logo.png?v=1" />
   <link rel="manifest" href="/manifest.json" />
@@ -17,7 +17,7 @@
         <svg class="brand-logo" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LEHA AirLink Logo"><defs><linearGradient id="lehaBg_nav" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#062e2b"/><stop offset="52%" stop-color="#0b4f4a"/><stop offset="100%" stop-color="#0f766e"/></linearGradient><linearGradient id="lehaAc_nav" x1="34" y1="28" x2="96" y2="96" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5eead4"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect x="4" y="4" width="120" height="120" rx="28" fill="url(#lehaBg_nav)"/><rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/><path d="M36 32C36 28.686 38.686 26 42 26H48C51.314 26 54 28.686 54 32V78H86C89.314 78 92 80.686 92 84V90C92 93.314 89.314 96 86 96H42C38.686 96 36 93.314 36 90V32Z" fill="#ffffff"/><path d="M66 58C72.627 58 78 63.373 78 70" stroke="url(#lehaAc_nav)" stroke-width="7.5" stroke-linecap="round"/><path d="M66 42C81.464 42 94 54.536 94 70" stroke="url(#lehaAc_nav)" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.88"/><circle cx="67" cy="69" r="5.5" fill="#2dd4bf"/></svg>
         <div class="brand-copy">
           <div class="brand-name">LEHA AirLink</div>
-          <div class="brand-ver">Phiên bản 1.1.1</div>
+          <div class="brand-ver">Phiên bản 1.2.0</div>
         </div>
       </div>
 
@@ -61,7 +61,7 @@
 
         <button class="nav-item" data-view="chat">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z"/></svg>
-          <span>Nhắn tin</span>
+          <span>Flow &amp; Chat</span>
         </button>
 
         <button class="nav-item" data-view="activity">
@@ -341,6 +341,13 @@
               <button id="phoneFsMkdirBtn" class="btn btn-outline btn-sm">+ Thư mục mới</button>
               <button id="phoneFsDownloadFolderBtn" class="btn btn-soft btn-sm">Tải mục này về PC</button>
             </div>
+            <div id="phoneFsClipBar" class="clip-banner hidden">
+              <span id="phoneFsClipLabel">Đang chọn mục...</span>
+              <div class="btn-row">
+                <button id="phoneFsPasteBtn" class="btn btn-primary btn-sm">Dán vào đây</button>
+                <button id="phoneFsClipCancelBtn" class="btn btn-outline btn-sm">Hủy</button>
+              </div>
+            </div>
             <div class="drop-inline-hint">Kéo thả tệp vào danh sách bên dưới để chép trực tiếp vào thư mục hiện tại.</div>
           </div>
 
@@ -469,19 +476,33 @@
       <section id="view-chat" class="view">
         <header class="view-head">
           <div>
-            <h1>Nhắn tin nội bộ &amp; Mã hóa từ xa</h1>
-            <p>Nhắn tin trực tiếp trong mạng nội bộ hoặc kênh mã hóa đầu cuối.</p>
+            <h1>Flow 3 thiết bị &amp; Nhắn tin</h1>
+            <p>Dòng thời gian chung đồng bộ tin nhắn, liên kết, ảnh và tệp giữa PC, điện thoại và máy tính bảng.</p>
           </div>
           <div class="segmented" role="tablist">
-            <button class="seg-btn active" data-chat-mode="lan">Mạng LAN</button>
+            <button class="seg-btn active" data-chat-mode="flow">Flow chung</button>
+            <button class="seg-btn" data-chat-mode="lan">Mạng LAN</button>
             <button class="seg-btn" data-chat-mode="remote">Từ xa (E2EE)</button>
           </div>
         </header>
 
         <div class="chat-shell">
           <div class="panel chat-rail">
+            <!-- Flow 3-Device Shared Timeline Sidebar -->
+            <div id="chatRailFlow" class="rail-mode">
+              <div class="rail-toggle">
+                <div>
+                  <div class="row-title">Flow đa thiết bị</div>
+                  <div class="row-sub">Đồng bộ tất cả thiết bị</div>
+                </div>
+                <button id="flowClearBtn" class="btn btn-outline btn-sm">Dọn lịch sử</button>
+              </div>
+              <div class="kicker" style="margin-bottom:6px;">THIẾT BỊ TRONG FLOW</div>
+              <div id="flowParticipantsList" class="channel-stack"></div>
+            </div>
+
             <!-- LAN Mode Sidebar Controls -->
-            <div id="chatRailLan" class="rail-mode">
+            <div id="chatRailLan" class="rail-mode hidden">
               <div class="rail-toggle">
                 <div>
                   <div class="row-title">Kênh LAN trực tiếp</div>
@@ -533,7 +554,8 @@
             <div id="chatStream" class="chat-stream"></div>
 
             <form id="chatForm" class="chat-bar">
-              <input id="chatInput" type="text" placeholder="Nhập nội dung tin nhắn và bấm Enter..." autocomplete="off" />
+              <button type="button" id="flowAttachBtn" class="btn btn-outline btn-sm" title="Đính kèm ảnh hoặc tệp vào Flow">+ Ảnh/Tệp</button>
+              <input id="chatInput" type="text" placeholder="Nhắn tin, dán liên kết hoặc gửi tệp chung 3 thiết bị..." autocomplete="off" />
               <button type="submit" class="btn btn-primary">Gửi</button>
             </form>
           </div>
@@ -872,7 +894,7 @@
           <svg class="about-logo" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LEHA AirLink Logo"><defs><linearGradient id="lehaBg_about" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#062e2b"/><stop offset="52%" stop-color="#0b4f4a"/><stop offset="100%" stop-color="#0f766e"/></linearGradient><linearGradient id="lehaAc_about" x1="34" y1="28" x2="96" y2="96" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5eead4"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect x="4" y="4" width="120" height="120" rx="28" fill="url(#lehaBg_about)"/><rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/><path d="M36 32C36 28.686 38.686 26 42 26H48C51.314 26 54 28.686 54 32V78H86C89.314 78 92 80.686 92 84V90C92 93.314 89.314 96 86 96H42C38.686 96 36 93.314 36 90V32Z" fill="#ffffff"/><path d="M66 58C72.627 58 78 63.373 78 70" stroke="url(#lehaAc_about)" stroke-width="7.5" stroke-linecap="round"/><path d="M66 42C81.464 42 94 54.536 94 70" stroke="url(#lehaAc_about)" stroke-width="7.5" stroke-linecap="round" stroke-opacity="0.88"/><circle cx="67" cy="69" r="5.5" fill="#2dd4bf"/></svg>
           <div>
             <div class="about-name">LEHA AirLink</div>
-            <div class="muted">Phiên bản 1.1.1 · Phần mềm cá nhân</div>
+            <div class="muted">Phiên bản 1.2.0 · Phần mềm cá nhân</div>
           </div>
         </div>
         <p>Phần mềm truyền tải dữ liệu mạng nội bộ, quản lý tệp di động và điều khiển từ xa.</p>

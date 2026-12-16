@@ -6,6 +6,7 @@ import json
 import mimetypes
 import os
 import queue
+import shutil
 import string
 import tempfile
 import threading
@@ -234,6 +235,191 @@ class PCFileExplorer:
             "total_folders": len(folders),
             "total_files": len(files),
         }
+
+
+
+    @staticmethod
+    def _is_protected_path(target: Path) -> bool:
+        """Prevent destructive operations on drive roots, home root, or critical OS directories."""
+        try:
+            resolved = target.resolve()
+        except OSError:
+            return True
+        if resolved.parent == resolved:
+            return True
+        try:
+            if resolved == Path.home().resolve():
+                return True
+        except OSError:
+            pass
+        if os.name == "nt":
+            low = str(resolved).lower().rstrip("\\")
+            protected = {
+                "c:\\windows",
+                "c:\\windows\\system32",
+                "c:\\program files",
+                "c:\\program files (x86)",
+                "c:\\users",
+                "c:\\programdata",
+            }
+            if low in protected:
+                return True
+        return False
+
+    @staticmethod
+    def _send_to_windows_recycle_bin(target: Path) -> bool:
+        """Move a file or directory to the Windows Recycle Bin using SHFileOperationW."""
+        if os.name != "nt":
+            return False
+        try:
+            from ctypes import wintypes
+
+            class SHFILEOPSTRUCTW(ctypes.Structure):
+                _fields_ = [
+                    ("hwnd", wintypes.HWND),
+                    ("wFunc", wintypes.UINT),
+                    ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR),
+                    ("fFlags", ctypes.c_ushort),
+                    ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p),
+                    ("lpszProgressTitle", wintypes.LPCWSTR),
+                ]
+
+            FO_DELETE = 0x0003
+            FOF_SILENT = 0x0004
+            FOF_NOCONFIRMATION = 0x0010
+            FOF_ALLOWUNDO = 0x0040
+            FOF_NOERRORUI = 0x0400
+
+            op = SHFILEOPSTRUCTW()
+            op.hwnd = 0
+            op.wFunc = FO_DELETE
+            op.pFrom = str(target) + "\x00\x00"
+            op.pTo = None
+            op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI
+            ret = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+            return ret == 0 and not op.fAnyOperationsAborted and not target.exists()
+        except Exception:
+            return False
+
+    def create_folder(self, parent_raw: str, folder_name: str) -> Dict:
+        if not self.is_enabled():
+            return {"ok": False, "error": "PC file management is disabled."}
+        parent = self.validate_path(parent_raw)
+        if not parent or not parent.is_dir():
+            return {"ok": False, "error": "Invalid parent directory."}
+        safe_name = sanitize_filename(folder_name)
+        dest = parent / safe_name
+        if dest.exists():
+            return {"ok": False, "error": f"'{safe_name}' already exists."}
+        try:
+            dest.mkdir(parents=False, exist_ok=False)
+            return {"ok": True, "name": safe_name, "path": str(dest)}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def rename_entry(self, raw_path: str, new_name: str) -> Dict:
+        if not self.is_enabled():
+            return {"ok": False, "error": "PC file management is disabled."}
+        target = self.validate_path(raw_path)
+        if not target or not target.exists():
+            return {"ok": False, "error": "Target item not found."}
+        if self._is_protected_path(target):
+            return {"ok": False, "error": "Protected system path cannot be renamed."}
+        safe_new = sanitize_filename(new_name)
+        dest = target.with_name(safe_new)
+        if self.validate_path(str(dest)) is None:
+            return {"ok": False, "error": "Destination is outside permitted scope."}
+        if dest.exists() and dest != target:
+            return {"ok": False, "error": f"'{safe_new}' already exists."}
+        try:
+            target.rename(dest)
+            return {"ok": True, "name": safe_new, "path": str(dest)}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def move_entry(self, src_raw: str, dest_dir_raw: str) -> Dict:
+        if not self.is_enabled():
+            return {"ok": False, "error": "PC file management is disabled."}
+        src = self.validate_path(src_raw)
+        dest_dir = self.validate_path(dest_dir_raw)
+        if not src or not src.exists():
+            return {"ok": False, "error": "Source item not found."}
+        if not dest_dir or not dest_dir.is_dir():
+            return {"ok": False, "error": "Destination folder is invalid."}
+        if self._is_protected_path(src):
+            return {"ok": False, "error": "Protected system path cannot be moved."}
+        if src.is_dir():
+            try:
+                if dest_dir == src or dest_dir.is_relative_to(src):
+                    return {"ok": False, "error": "Cannot move a folder into itself."}
+            except ValueError:
+                pass
+        dest = dest_dir / src.name
+        if dest == src:
+            return {"ok": True, "path": str(dest), "name": dest.name}
+        if dest.exists():
+            stem, suffix = dest.stem, dest.suffix
+            idx = 2
+            while dest.exists():
+                dest = dest_dir / f"{stem} ({idx}){suffix}"
+                idx += 1
+        try:
+            shutil.move(str(src), str(dest))
+            return {"ok": True, "path": str(dest), "name": dest.name}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def copy_entry(self, src_raw: str, dest_dir_raw: str) -> Dict:
+        if not self.is_enabled():
+            return {"ok": False, "error": "PC file management is disabled."}
+        src = self.validate_path(src_raw)
+        dest_dir = self.validate_path(dest_dir_raw)
+        if not src or not src.exists():
+            return {"ok": False, "error": "Source item not found."}
+        if not dest_dir or not dest_dir.is_dir():
+            return {"ok": False, "error": "Destination folder is invalid."}
+        if src.is_dir():
+            try:
+                if dest_dir == src or dest_dir.is_relative_to(src):
+                    return {"ok": False, "error": "Cannot copy a folder into itself."}
+            except ValueError:
+                pass
+        dest = dest_dir / src.name
+        if dest.exists():
+            stem, suffix = dest.stem, dest.suffix
+            idx = 2
+            while dest.exists():
+                dest = dest_dir / f"{stem} ({idx}){suffix}"
+                idx += 1
+        try:
+            if src.is_dir():
+                shutil.copytree(src, dest)
+            else:
+                shutil.copy2(src, dest)
+            return {"ok": True, "path": str(dest), "name": dest.name}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def delete_entry(self, raw_path: str, use_trash: bool = True) -> Dict:
+        if not self.is_enabled():
+            return {"ok": False, "error": "PC file management is disabled."}
+        target = self.validate_path(raw_path)
+        if not target or not target.exists():
+            return {"ok": False, "error": "Target item not found."}
+        if self._is_protected_path(target):
+            return {"ok": False, "error": "Protected system path cannot be deleted."}
+        try:
+            if use_trash and os.name == "nt" and self._send_to_windows_recycle_bin(target):
+                return {"ok": True, "trashed": True}
+            if target.is_dir():
+                shutil.rmtree(target)
+            else:
+                target.unlink()
+            return {"ok": True, "trashed": False}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
 
 
 class PhoneExplorerHub:
@@ -994,3 +1180,51 @@ class PhoneExplorerHub:
         with ThreadPoolExecutor(max_workers=48) as ex:
             list(ex.map(_check, candidates))
         return self.list_devices()
+
+    def _post_to_phone_agent(self, phone_id: str, route: str, params: Dict[str, str]) -> Dict:
+        with self._lock:
+            agent = self._native_agents.get(phone_id)
+        if not agent:
+            return {
+                "ok": False,
+                "error": "Thao tác đổi tên/di chuyển/sao chép/xóa yêu cầu mở chia sẻ bộ nhớ trong ứng dụng LEHA AirLink Android (cổng 53413).",
+            }
+        try:
+            qs = urllib.parse.urlencode(params)
+            req = urllib.request.Request(
+                f"http://{agent['ip']}:{agent['port']}{route}?{qs}",
+                data=b"",
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=25) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def rename_on_phone(self, phone_id: str, rel_path: str, new_name: str) -> Dict:
+        return self._post_to_phone_agent(
+            phone_id,
+            "/api/fs/rename",
+            {"path": rel_path, "new_name": sanitize_filename(new_name)},
+        )
+
+    def move_on_phone(self, phone_id: str, src_path: str, dest_dir: str) -> Dict:
+        return self._post_to_phone_agent(
+            phone_id,
+            "/api/fs/move",
+            {"src": src_path, "dest_dir": dest_dir},
+        )
+
+    def copy_on_phone(self, phone_id: str, src_path: str, dest_dir: str) -> Dict:
+        return self._post_to_phone_agent(
+            phone_id,
+            "/api/fs/copy",
+            {"src": src_path, "dest_dir": dest_dir},
+        )
+
+    def delete_on_phone(self, phone_id: str, rel_path: str) -> Dict:
+        return self._post_to_phone_agent(
+            phone_id,
+            "/api/fs/delete",
+            {"path": rel_path},
+        )
