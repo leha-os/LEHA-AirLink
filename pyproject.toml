@@ -1,0 +1,12 @@
+[project]
+name = "leha-airlink"
+version = "1.0.0"
+description = "High-speed local network file transfer, mobile QR bridge, and E2EE messaging suite."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "LEHA" }]
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+leha-airlink = "main:main"
