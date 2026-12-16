@@ -352,7 +352,7 @@ fun LehaAirLinkAppRoot() {
 
     var tasks by remember { mutableStateOf<List<TransferTaskUi>>(emptyList()) }
     var pendingConfirmBatch by remember { mutableStateOf<List<StagedFileItem>>(emptyList()) }
-    val processedFileIds = remember { mutableStateSetOf<String>() }
+    val processedFileIds = remember { mutableStateListOf<String>() }
 
     // Browse PC state
     var pcPath by remember { mutableStateOf("") }
