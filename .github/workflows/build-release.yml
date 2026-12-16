@@ -25,6 +25,7 @@ jobs:
         run: |
           python -m PyInstaller --noconfirm --clean --onefile --noconsole `
             --name "LEHA_AirLink" `
+            --version-file version_info.txt `
             --icon "assets\leha_airlink.ico" `
             --collect-submodules leha_airlink `
             --add-data "web;web" `
