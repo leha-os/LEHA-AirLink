@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,37 +15,79 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import org.json.JSONObject
 
-data class UploadProgressItem(
+/* Target Design Tokens Synchronized with Desktop EXE */
+private val ColorBg = Color(0xFFF5F7F6)
+private val ColorCard = Color(0xFFFFFFFF)
+private val ColorBorder = Color(0xFFE9ECEB)
+private val ColorTextPrimary = Color(0xFF101D2A)
+private val ColorTextSecondary = Color(0xFF6B7A80)
+private val ColorSectionLabel = Color(0xFF5F6E78)
+private val ColorTeal = Color(0xFF4E9A8A)
+private val ColorMintBg = Color(0xFFEAF5F0)
+private val ColorDashedTeal = Color(0xFF8CC0B2)
+private val ColorProgress = Color(0xFF5CB98A)
+private val ColorFolderAmber = Color(0xFFC88A3B)
+private val ColorDanger = Color(0xFFC93B4B)
+
+data class TransferTaskUi(
+    val id: String,
     val name: String,
+    val direction: String, // "up" | "down"
     val progress: Int,
     val done: Boolean,
+    val destination: String = "",
     val error: String? = null
 )
 
@@ -52,68 +95,362 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            val dark = isSystemInDarkTheme()
-            val scheme = if (dark) {
-                darkColorScheme(
-                    primary = Color(0xFF14B8A6),
-                    secondary = Color(0xFF38BDF8),
-                    background = Color(0xFF090D14),
-                    surface = Color(0xFF111827),
-                    surfaceVariant = Color(0xFF1E293B)
-                )
-            } else {
-                lightColorScheme(
-                    primary = Color(0xFF0D9488),
-                    secondary = Color(0xFF0284C7),
-                    background = Color(0xFFF4F7FA),
-                    surface = Color(0xFFFFFFFF),
-                    surfaceVariant = Color(0xFFF1F5F9)
-                )
-            }
+            val scheme = lightColorScheme(
+                primary = ColorTeal,
+                onPrimary = Color.White,
+                primaryContainer = ColorMintBg,
+                onPrimaryContainer = ColorTextPrimary,
+                secondary = ColorTeal,
+                onSecondary = Color.White,
+                secondaryContainer = ColorMintBg,
+                onSecondaryContainer = ColorTextPrimary,
+                background = ColorBg,
+                onBackground = ColorTextPrimary,
+                surface = ColorCard,
+                onSurface = ColorTextPrimary,
+                surfaceVariant = ColorBg,
+                onSurfaceVariant = ColorTextSecondary,
+                outline = ColorBorder,
+                outlineVariant = ColorBorder,
+                surfaceTint = Color.Transparent
+            )
             MaterialTheme(colorScheme = scheme) {
-                LehaAirLinkScreen()
+                LehaAirLinkAppRoot()
             }
         }
     }
 }
 
 @Composable
-fun LehaAirLinkScreen() {
+private fun LehaBrandMark(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val rad = w * 0.24f
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF0F172A), Color(0xFF0F3D4C), Color(0xFF4E9A8A)),
+                start = Offset(0f, 0f),
+                end = Offset(w, h)
+            ),
+            cornerRadius = CornerRadius(rad, rad)
+        )
+        // Geometric L mark
+        val strokeL = w * 0.14f
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(w * 0.28f, h * 0.21f),
+            size = Size(strokeL, h * 0.56f),
+            cornerRadius = CornerRadius(w * 0.04f, w * 0.04f)
+        )
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(w * 0.28f, h * 0.63f),
+            size = Size(w * 0.44f, strokeL),
+            cornerRadius = CornerRadius(w * 0.04f, w * 0.04f)
+        )
+        // Wireless arcs
+        val arcStroke = Stroke(width = w * 0.065f, cap = StrokeCap.Round)
+        drawArc(
+            color = Color(0xFF8CC0B2),
+            startAngle = -90f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = Offset(w * 0.42f, h * 0.44f),
+            size = Size(w * 0.22f, h * 0.22f),
+            style = arcStroke
+        )
+        drawArc(
+            color = Color(0xFF7FB0C6),
+            startAngle = -90f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = Offset(w * 0.34f, h * 0.32f),
+            size = Size(w * 0.40f, h * 0.40f),
+            style = arcStroke
+        )
+        drawCircle(
+            color = Color(0xFF5CB98A),
+            radius = w * 0.048f,
+            center = Offset(w * 0.53f, h * 0.54f)
+        )
+    }
+}
+
+@Composable
+private fun LehaCard(
+    modifier: Modifier = Modifier,
+    radius: Int = 16,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(1.dp, RoundedCornerShape(radius.dp), ambientColor = Color(0x14000000), spotColor = Color(0x14000000)),
+        shape = RoundedCornerShape(radius.dp),
+        color = ColorCard,
+        border = BorderStroke(1.dp, ColorBorder),
+        shadowElevation = 0.dp
+    ) {
+        Column(modifier = Modifier.padding(contentPadding), content = content)
+    }
+}
+
+@Composable
+private fun SectionHeader(text: String, trailing: (@Composable () -> Unit)? = null) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = text.uppercase(),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.7.sp,
+            color = ColorSectionLabel
+        )
+        if (trailing != null) trailing()
+    }
+}
+
+@Composable
+private fun LehaPrimaryButton(
+    text: String,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(48.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = ColorTeal,
+            contentColor = Color.White,
+            disabledContainerColor = Color(0xFFB7CFC9),
+            disabledContentColor = Color.White
+        ),
+        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp)
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(7.dp))
+        }
+        Text(text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun LehaSecondaryButton(
+    text: String,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+    isDanger: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val fg = if (isDanger) ColorDanger else ColorTextPrimary
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(48.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, ColorBorder),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = ColorCard,
+            contentColor = fg,
+            disabledContainerColor = ColorBg,
+            disabledContentColor = ColorTextSecondary
+        ),
+        contentPadding = PaddingValues(horizontal = 14.dp)
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = fg)
+            Spacer(Modifier.width(7.dp))
+        }
+        Text(text, fontWeight = FontWeight.Medium, fontSize = 14.sp, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun LehaCompactOutlineButton(
+    text: String,
+    icon: ImageVector? = null,
+    isDanger: Boolean = false,
+    onClick: () -> Unit
+) {
+    val fg = if (isDanger) ColorDanger else ColorTextPrimary
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.height(38.dp),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, ColorBorder),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = ColorCard, contentColor = fg),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = fg)
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = fg)
+    }
+}
+
+@Composable
+private fun LehaDialogFrame(
+    title: String,
+    subtitle: String? = null,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = ColorCard,
+            border = BorderStroke(1.dp, ColorBorder),
+            shadowElevation = 6.dp
+        ) {
+            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ColorTextPrimary)
+                if (!subtitle.isNullOrBlank()) {
+                    Text(subtitle, fontSize = 13.sp, color = ColorTextSecondary)
+                }
+                content()
+            }
+        }
+    }
+}
+
+private fun formatFileSize(bytes: Long): String {
+    var v = bytes.coerceAtLeast(0L).toDouble()
+    val units = arrayOf("B", "KB", "MB", "GB")
+    var idx = 0
+    while (v >= 1024.0 && idx < units.lastIndex) {
+        v /= 1024.0
+        idx += 1
+    }
+    return if (idx == 0) "${v.toInt()} B" else String.format("%.1f %s", v, units[idx])
+}
+
+@Composable
+fun LehaAirLinkAppRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var bridgeUrl by remember { mutableStateOf(LanBridgeClient.getSavedBridgeUrl(context)) }
-    var connectedPcName by remember { mutableStateOf("Chưa kết nối PC") }
+    var pcName by remember { mutableStateOf(LanBridgeClient.getSavedPcName(context).ifBlank { "Chưa kết nối" }) }
+    var pcMac by remember { mutableStateOf(LanBridgeClient.getSavedPcMac(context)) }
     var isConnected by remember { mutableStateOf(false) }
+    var autoSaveEnabled by remember { mutableStateOf(LanBridgeClient.isAutoSaveEnabled(context)) }
 
-    var uploads by remember { mutableStateOf<List<UploadProgressItem>>(emptyList()) }
-    var stagedFiles by remember { mutableStateOf<List<StagedFileItem>>(emptyList()) }
+    var tasks by remember { mutableStateOf<List<TransferTaskUi>>(emptyList()) }
+    var pendingConfirmBatch by remember { mutableStateOf<List<StagedFileItem>>(emptyList()) }
+    val processedFileIds = remember { mutableStateSetOf<String>() }
+
+    // Browse PC state
     var pcPath by remember { mutableStateOf("") }
     var pcEntries by remember { mutableStateOf<List<PcEntryItem>>(emptyList()) }
     var pcSearch by remember { mutableStateOf("") }
+    var pcLoading by remember { mutableStateOf(false) }
+
+    // Remote PC + Clipboard + WOL state
+    var liveScreenEnabled by remember { mutableStateOf(false) }
+    var screenBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var screenViewSize by remember { mutableStateOf(IntSize(1, 1)) }
+    var remoteTypeDraft by remember { mutableStateOf("") }
     var clipItems by remember { mutableStateOf<List<ClipboardEntryItem>>(emptyList()) }
     var clipDraft by remember { mutableStateOf("") }
-    var phoneServerOn by remember { mutableStateOf(PhoneFileServer.isRunning()) }
-    var remoteFeedback by remember { mutableStateOf("") }
+    var remoteStatusMsg by remember { mutableStateOf("") }
 
-    fun refreshConnection(url: String) {
-        if (url.isBlank()) return
-        scope.launch {
-            val res = LanBridgeClient.fetchStagedFiles(url)
-            if (res.isSuccess) {
-                val (pcName, files) = res.getOrThrow()
-                connectedPcName = pcName
-                stagedFiles = files
-                isConnected = true
-            } else {
-                isConnected = false
+    // Phone Storage Server state
+    var phoneServerOn by remember { mutableStateOf(PhoneFileServer.isRunning()) }
+
+    // Modals (Synchronized White Card Style)
+    var showConnectModal by remember { mutableStateOf(false) }
+    var manualUrlDraft by remember { mutableStateOf(bridgeUrl) }
+    var showWolModal by remember { mutableStateOf(false) }
+    var manualMacDraft by remember { mutableStateOf(pcMac) }
+    var confirmPowerAction by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    fun autoDownloadBatch(items: List<StagedFileItem>) {
+        if (items.isEmpty() || bridgeUrl.isBlank()) return
+        val sem = Semaphore(3)
+        items.forEach { f ->
+            if (processedFileIds.add(f.id)) {
+                val uiTask = TransferTaskUi(f.id, f.name, "down", 0, false)
+                tasks = listOf(uiTask) + tasks
+                scope.launch {
+                    sem.withPermit {
+                        val dlUrl = LanBridgeClient.buildDownloadUrl(bridgeUrl, f.id)
+                        val res = LanBridgeClient.downloadAndSaveToGallery(context, dlUrl, f.name) { pct ->
+                            tasks = tasks.map { if (it.id == f.id) it.copy(progress = pct) else it }
+                        }
+                        if (res.isSuccess) {
+                            LanBridgeClient.ackStagedDownload(bridgeUrl, f.id)
+                            tasks = tasks.map {
+                                if (it.id == f.id) it.copy(progress = 100, done = true, destination = res.getOrDefault("")) else it
+                            }
+                        } else {
+                            tasks = tasks.map {
+                                if (it.id == f.id) it.copy(done = true, error = res.exceptionOrNull()?.message ?: "Lỗi tải") else it
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
-    LaunchedEffect(bridgeUrl) {
-        if (bridgeUrl.isNotBlank()) refreshConnection(bridgeUrl)
+    suspend fun pollPcOnce(url: String) {
+        if (url.isBlank()) {
+            isConnected = false
+            return
+        }
+        val res = LanBridgeClient.fetchPcState(url)
+        if (res.isSuccess) {
+            val st = res.getOrThrow()
+            isConnected = true
+            pcName = st.pcName
+            if (st.pcMac.isNotBlank()) pcMac = st.pcMac
+            LanBridgeClient.savePcIdentity(context, st.pcName, st.pcMac)
+
+            val fresh = st.files.filter { it.id !in processedFileIds }
+            if (fresh.isNotEmpty()) {
+                if (autoSaveEnabled) {
+                    autoDownloadBatch(fresh)
+                } else if (pendingConfirmBatch.isEmpty()) {
+                    pendingConfirmBatch = fresh
+                }
+            }
+        } else {
+            isConnected = false
+        }
+    }
+
+    // Background polling loop for instant auto-download from PC
+    LaunchedEffect(bridgeUrl, autoSaveEnabled) {
+        if (bridgeUrl.isBlank()) return@LaunchedEffect
+        while (true) {
+            pollPcOnce(bridgeUrl)
+            delay(2000)
+        }
+    }
+
+    // Live PC Screen stream loop when active on Remote PC tab
+    LaunchedEffect(liveScreenEnabled, selectedTab, bridgeUrl) {
+        if (!liveScreenEnabled || selectedTab != 2 || bridgeUrl.isBlank()) return@LaunchedEffect
+        while (liveScreenEnabled && selectedTab == 2) {
+            val bmp = LanBridgeClient.fetchPcScreenBitmap(bridgeUrl, width = 960, quality = 52)
+            if (bmp != null) screenBitmap = bmp
+            delay(220)
+        }
     }
 
     fun startQrScan() {
@@ -121,38 +458,49 @@ fun LehaAirLinkScreen() {
             .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
             .enableAutoZoom()
             .build()
-        val scanner = GmsBarcodeScanning.getClient(context, options)
-        scanner.startScan()
+        GmsBarcodeScanning.getClient(context, options)
+            .startScan()
             .addOnSuccessListener { barcode ->
                 val raw = barcode.rawValue ?: return@addOnSuccessListener
                 bridgeUrl = raw
+                manualUrlDraft = raw
                 LanBridgeClient.saveBridgeUrl(context, raw)
-                refreshConnection(raw)
-                Toast.makeText(context, "Đã quét mã QR thành công!", Toast.LENGTH_SHORT).show()
+                scope.launch { pollPcOnce(raw) }
+                Toast.makeText(context, "Đã liên kết máy tính", Toast.LENGTH_SHORT).show()
             }
             .addOnFailureListener {
-                Toast.makeText(context, "Không mở được máy quét QR, hãy dán link trực tiếp.", Toast.LENGTH_SHORT).show()
+                manualUrlDraft = bridgeUrl
+                showConnectModal = true
             }
     }
 
-    fun uploadUris(uris: List<Uri>, targetPcDir: String? = null) {
+    fun uploadUrisFast(uris: List<Uri>, targetPcDir: String? = null) {
         if (bridgeUrl.isBlank()) {
-            Toast.makeText(context, "Hãy quét mã QR hoặc dán link PC trước.", Toast.LENGTH_LONG).show()
+            showConnectModal = true
             return
         }
+        val sem = Semaphore(3)
         scope.launch {
-            for (uri in uris) {
-                val name = LanBridgeClient.resolveDisplayName(context, uri)
-                uploads = listOf(UploadProgressItem(name, 0, false)) + uploads
-                val res = LanBridgeClient.uploadUri(context, bridgeUrl, uri, targetPcDir) { pct ->
-                    uploads = uploads.map { if (it.name == name && !it.done) it.copy(progress = pct) else it }
+            uris.map { uri ->
+                async {
+                    sem.withPermit {
+                        val tid = "up_${System.nanoTime()}"
+                        val name = LanBridgeClient.resolveDisplayName(context, uri)
+                        tasks = listOf(TransferTaskUi(tid, name, "up", 0, false)) + tasks
+                        val res = LanBridgeClient.uploadUri(context, bridgeUrl, uri, targetPcDir) { pct ->
+                            tasks = tasks.map { if (it.id == tid) it.copy(progress = pct) else it }
+                        }
+                        tasks = tasks.map {
+                            if (it.id == tid) it.copy(
+                                progress = 100,
+                                done = true,
+                                destination = "Máy tính",
+                                error = res.exceptionOrNull()?.message
+                            ) else it
+                        }
+                    }
                 }
-                uploads = uploads.map {
-                    if (it.name == name && !it.done) {
-                        it.copy(progress = 100, done = true, error = res.exceptionOrNull()?.message)
-                    } else it
-                }
-            }
+            }.awaitAll()
             if (targetPcDir != null) {
                 LanBridgeClient.fetchPcDirectory(bridgeUrl, targetPcDir, pcSearch).onSuccess { pcEntries = it.second }
             }
@@ -160,434 +508,1032 @@ fun LehaAirLinkScreen() {
     }
 
     val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) uploadUris(uris, null)
+        if (uris.isNotEmpty()) uploadUrisFast(uris, null)
     }
-    val folderUploadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty() && pcPath.isNotBlank()) uploadUris(uris, pcPath)
+    val anyFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) uploadUrisFast(uris, null)
+    }
+    val pcFolderUploadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty() && pcPath.isNotBlank()) uploadUrisFast(uris, pcPath)
     }
 
     Scaffold(
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0; refreshConnection(bridgeUrl) },
-                    icon = { Icon(Icons.Rounded.SwapVert, contentDescription = null) },
-                    label = { Text("Truyền tệp") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = {
-                        selectedTab = 1
-                        scope.launch {
-                            LanBridgeClient.fetchPcDirectory(bridgeUrl, pcPath, pcSearch).onSuccess { pcEntries = it.second }
-                        }
-                    },
-                    icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
-                    label = { Text("Duyệt PC") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = {
-                        selectedTab = 2
-                        scope.launch { clipItems = LanBridgeClient.fetchClipboard(bridgeUrl) }
-                    },
-                    icon = { Icon(Icons.Rounded.ContentPaste, contentDescription = null) },
-                    label = { Text("Tiện ích") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Rounded.Smartphone, contentDescription = null) },
-                    label = { Text("Chia sẻ ĐT") }
-                )
-            }
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            // Pro Gradient Brand Header Card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(Color(0xFF0F172A), Color(0xFF0F3D4C), Color(0xFF0D9488))
-                        )
-                    )
-                    .padding(16.dp)
-            ) {
+        containerColor = ColorBg,
+        topBar = {
+            // White Header matching Desktop EXE (NO dark gradient, NO URL bar)
+            Column(modifier = Modifier.fillMaxWidth().background(ColorCard)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "LEHA AirLink Pro",
-                            color = Color.White,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isConnected) Color(0xFF34D399) else Color(0xFFFBBF24))
-                            )
-                            Spacer(Modifier.width(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                manualUrlDraft = bridgeUrl
+                                showConnectModal = true
+                            }
+                            .padding(vertical = 2.dp)
+                    ) {
+                        LehaBrandMark(modifier = Modifier.size(36.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                if (isConnected) "Đã kết nối: $connectedPcName" else "Quét mã QR trên PC để kết nối",
-                                color = Color(0xFFCCFBF1),
-                                fontSize = 12.5.sp,
+                                text = "LEHA AirLink Pro",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ColorTextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isConnected) ColorProgress else Color(0xFFB8C4C8))
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isConnected) "Đã kết nối: $pcName" else "Chưa kết nối PC",
+                                    fontSize = 12.sp,
+                                    color = ColorTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
-                    FilledTonalButton(
-                        onClick = { startQrScan() },
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Quét QR", fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(10.dp))
+                    LehaCompactOutlineButton(
+                        text = "Quét QR",
+                        icon = Icons.Outlined.QrCodeScanner,
+                        onClick = { startQrScan() }
+                    )
+                }
+                HorizontalDivider(thickness = 1.dp, color = ColorBorder)
+            }
+        },
+        bottomBar = {
+            // Pure White Bottom Navigation with thin top border and NO lavender/pill background
+            Column(modifier = Modifier.fillMaxWidth().background(ColorCard)) {
+                HorizontalDivider(thickness = 1.dp, color = ColorBorder)
+                NavigationBar(
+                    containerColor = ColorCard,
+                    tonalElevation = 0.dp
+                ) {
+                    val navItems = listOf(
+                        Triple(0, "Truyền tệp", Icons.Outlined.SwapVert),
+                        Triple(1, "Duyệt PC", Icons.Outlined.FolderOpen),
+                        Triple(2, "Remote PC", Icons.Outlined.Devices),
+                        Triple(3, "Chia sẻ ĐT", Icons.Outlined.Smartphone)
+                    )
+                    navItems.forEach { (idx, label, icon) ->
+                        val active = selectedTab == idx
+                        NavigationBarItem(
+                            selected = active,
+                            onClick = {
+                                selectedTab = idx
+                                if (idx == 1 && bridgeUrl.isNotBlank()) {
+                                    scope.launch {
+                                        pcLoading = true
+                                        LanBridgeClient.fetchPcDirectory(bridgeUrl, pcPath, pcSearch).onSuccess { pcEntries = it.second }
+                                        pcLoading = false
+                                    }
+                                } else if (idx == 2 && bridgeUrl.isNotBlank()) {
+                                    scope.launch { clipItems = LanBridgeClient.fetchClipboard(bridgeUrl) }
+                                }
+                            },
+                            icon = { Icon(icon, contentDescription = label, modifier = Modifier.size(22.dp)) },
+                            label = {
+                                Text(
+                                    label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = ColorTeal,
+                                selectedTextColor = ColorTeal,
+                                unselectedIconColor = ColorTextSecondary,
+                                unselectedTextColor = ColorTextSecondary,
+                                indicatorColor = Color.Transparent
+                            )
+                        )
                     }
                 }
             }
-
-            Spacer(Modifier.height(10.dp))
-
-            // Compact Pairing URL Input Bar
-            OutlinedTextField(
-                value = bridgeUrl,
-                onValueChange = {
-                    bridgeUrl = it
-                    LanBridgeClient.saveBridgeUrl(context, it)
-                },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                placeholder = { Text("http://192.168.x.x:53412/?t=... hoặc link HTTPS") },
-                trailingIcon = {
-                    IconButton(onClick = { refreshConnection(bridgeUrl) }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Connect")
-                    }
-                }
-            )
-
-            Spacer(Modifier.height(12.dp))
-
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ColorBg)
+                .padding(innerPadding)
+        ) {
             when (selectedTab) {
+                /* ==================== TAB 1: TRANSFERS ==================== */
                 0 -> {
-                    // TAB 1: TRANSFER
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { mediaPicker.launch(arrayOf("image/*", "video/*")) },
-                            modifier = Modifier.weight(1f).height(50.dp),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Icon(Icons.Rounded.PhotoLibrary, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Ảnh / Video", fontWeight = FontWeight.Bold)
-                        }
-                        FilledTonalButton(
-                            onClick = { mediaPicker.launch(arrayOf("*/*")) },
-                            modifier = Modifier.weight(1f).height(50.dp),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Icon(Icons.Rounded.UploadFile, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Tệp bất kỳ", fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (uploads.isNotEmpty()) {
-                            item {
-                                Text("Đang gửi lên PC", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-                            }
-                            items(uploads) { u ->
-                                ElevatedCard(shape = RoundedCornerShape(14.dp)) {
-                                    Column(Modifier.padding(12.dp)) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(u.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                                            Text(if (u.error != null) "Lỗi" else if (u.done) "Hoàn tất" else "${u.progress}%", fontSize = 12.sp)
-                                        }
-                                        Spacer(Modifier.height(6.dp))
-                                        LinearProgressIndicator(progress = { u.progress / 100f }, modifier = Modifier.fillMaxWidth())
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        item {
+                            LehaCard {
+                                SectionHeader("Gửi dữ liệu sang máy tính")
+                                Spacer(Modifier.height(12.dp))
+                                // Mint dashed drop/pick zone matching Desktop EXE
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(ColorMintBg)
+                                        .clickable { mediaPicker.launch(arrayOf("image/*", "video/*")) }
+                                        .padding(vertical = 20.dp, horizontal = 16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Canvas(modifier = Modifier.matchParentSize()) {
+                                        drawRoundRect(
+                                            color = ColorDashedTeal,
+                                            style = Stroke(
+                                                width = 1.5.dp.toPx(),
+                                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+                                            ),
+                                            cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+                                        )
                                     }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(
+                                            Icons.Outlined.CloudUpload,
+                                            contentDescription = null,
+                                            tint = ColorTeal,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            "Chọn ảnh, video hoặc tệp để gửi nhanh",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ColorTextPrimary
+                                        )
+                                        Text(
+                                            "Truyền đa luồng tốc độ cao qua mạng nội bộ",
+                                            fontSize = 12.sp,
+                                            color = ColorTextSecondary
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    LehaPrimaryButton(
+                                        text = "Ảnh/Video",
+                                        icon = Icons.Outlined.PhotoLibrary,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { mediaPicker.launch(arrayOf("image/*", "video/*")) }
+                                    )
+                                    LehaSecondaryButton(
+                                        text = "Tệp bất kỳ",
+                                        icon = Icons.Outlined.InsertDriveFile,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { anyFilePicker.launch(arrayOf("*/*")) }
+                                    )
                                 }
                             }
                         }
 
                         item {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Tệp để sẵn trên PC (${stagedFiles.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                TextButton(onClick = { refreshConnection(bridgeUrl) }) { Text("Làm mới") }
-                            }
-                        }
-
-                        items(stagedFiles) { f ->
-                            ElevatedCard(shape = RoundedCornerShape(14.dp)) {
+                            LehaCard {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(f.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${f.size / 1024} KB", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Tự động nhận và lưu vào Bộ sưu tập",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ColorTextPrimary
+                                        )
+                                        Text(
+                                            "Ảnh/Video từ PC tự tải về Bộ sưu tập ngay lập tức",
+                                            fontSize = 12.sp,
+                                            color = ColorTextSecondary
+                                        )
                                     }
-                                    Button(
+                                    Switch(
+                                        checked = autoSaveEnabled,
+                                        onCheckedChange = {
+                                            autoSaveEnabled = it
+                                            LanBridgeClient.setAutoSaveEnabled(context, it)
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = ColorTeal,
+                                            uncheckedThumbColor = Color.White,
+                                            uncheckedTrackColor = Color(0xFFD2DBDA),
+                                            uncheckedBorderColor = Color.Transparent
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        item {
+                            SectionHeader(
+                                text = "Hoạt động truyền tải",
+                                trailing = {
+                                    if (tasks.isNotEmpty()) {
+                                        Text(
+                                            text = "Xóa xong",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ColorTeal,
+                                            modifier = Modifier.clickable { tasks = tasks.filter { !it.done } }
+                                        )
+                                    }
+                                }
+                            )
+                        }
+
+                        if (tasks.isEmpty()) {
+                            item {
+                                LehaCard {
+                                    Text(
+                                        text = if (isConnected) "Sẵn sàng trao đổi dữ liệu với $pcName." else "Quét mã QR trên máy tính để bắt đầu.",
+                                        fontSize = 13.sp,
+                                        color = ColorTextSecondary
+                                    )
+                                }
+                            }
+                        } else {
+                            items(tasks, key = { it.id }) { t ->
+                                LehaCard(radius = 12, contentPadding = PaddingValues(13.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Icon(
+                                                if (t.direction == "up") Icons.Outlined.ArrowUpward else Icons.Outlined.ArrowDownward,
+                                                contentDescription = null,
+                                                tint = ColorTeal,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Column {
+                                                Text(
+                                                    t.name,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = ColorTextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val sub = when {
+                                                    t.error != null -> t.error
+                                                    t.done && t.destination.isNotBlank() -> "Đã lưu: ${t.destination}"
+                                                    t.done -> "Hoàn tất"
+                                                    else -> "Đang truyền ${t.progress}%"
+                                                }
+                                                Text(sub, fontSize = 12.sp, color = if (t.error != null) ColorDanger else ColorTextSecondary)
+                                            }
+                                        }
+                                        Text(
+                                            text = if (t.error != null) "Lỗi" else if (t.done) "100%" else "${t.progress}%",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (t.error != null) ColorDanger else ColorTeal
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    LinearProgressIndicator(
+                                        progress = { (t.progress / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(99.dp)),
+                                        color = if (t.error != null) ColorDanger else ColorProgress,
+                                        trackColor = ColorBorder
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                /* ==================== TAB 2: PC EXPLORER ==================== */
+                1 -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        LehaCard(radius = 12, contentPadding = PaddingValues(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (pcPath.isNotEmpty()) {
+                                    OutlinedIconButton(
                                         onClick = {
+                                            val norm = pcPath.replace("\\", "/").trimEnd('/')
+                                            val idx = norm.lastIndexOf('/')
+                                            pcPath = if (idx > 2) norm.substring(0, idx) else ""
+                                            pcSearch = ""
                                             scope.launch {
-                                                val dlUrl = LanBridgeClient.buildDownloadUrl(bridgeUrl, f.id)
-                                                val r = LanBridgeClient.downloadToDownloads(context, dlUrl, f.name)
-                                                Toast.makeText(
-                                                    context,
-                                                    if (r.isSuccess) "Đã lưu vào Downloads/LEHA_AirLink/${f.name}" else "Lỗi tải tệp",
-                                                    Toast.LENGTH_LONG
-                                                ).show()
+                                                pcLoading = true
+                                                LanBridgeClient.fetchPcDirectory(bridgeUrl, pcPath, "").onSuccess { pcEntries = it.second }
+                                                pcLoading = false
                                             }
                                         },
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Text("Tải về")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                1 -> {
-                    // TAB 2: BROWSE PC FOLDERS
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (pcPath.isNotEmpty()) {
-                            FilledTonalIconButton(onClick = {
-                                val norm = pcPath.replace("\\", "/").trimEnd('/')
-                                val idx = norm.lastIndexOf('/')
-                                val parent = if (idx > 2) norm.substring(0, idx) else ""
-                                pcPath = parent
-                                scope.launch {
-                                    LanBridgeClient.fetchPcDirectory(bridgeUrl, pcPath, pcSearch).onSuccess { pcEntries = it.second }
-                                }
-                            }) {
-                                Icon(Icons.Rounded.ArrowBack, contentDescription = "Up")
-                            }
-                        }
-                        OutlinedTextField(
-                            value = pcSearch,
-                            onValueChange = {
-                                pcSearch = it
-                                scope.launch {
-                                    LanBridgeClient.fetchPcDirectory(bridgeUrl, pcPath, pcSearch).onSuccess { res -> pcEntries = res.second }
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            placeholder = { Text(if (pcPath.isEmpty()) "Chọn ổ đĩa PC..." else "Tìm trong thư mục...") }
-                        )
-                        if (pcPath.isNotEmpty()) {
-                            FilledTonalIconButton(onClick = { folderUploadPicker.launch(arrayOf("*/*")) }) {
-                                Icon(Icons.Rounded.Upload, contentDescription = "Upload here")
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(pcEntries) { entry ->
-                            ElevatedCard(
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    if (entry.isDir) {
-                                        pcPath = entry.path
-                                        pcSearch = ""
-                                        scope.launch {
-                                            LanBridgeClient.fetchPcDirectory(bridgeUrl, pcPath, "").onSuccess { pcEntries = it.second }
-                                        }
-                                    } else {
-                                        val viewUrl = LanBridgeClient.buildPcFileUrl(bridgeUrl, entry.path, inline = true)
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(viewUrl)))
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        Icon(
-                                            if (entry.isDir) Icons.Rounded.Folder else Icons.Rounded.InsertDriveFile,
-                                            contentDescription = null,
-                                            tint = if (entry.isDir) Color(0xFFD97706) else MaterialTheme.colorScheme.primary
+                                        modifier = Modifier.size(40.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, ColorBorder),
+                                        colors = IconButtonDefaults.outlinedIconButtonColors(
+                                            containerColor = ColorCard,
+                                            contentColor = ColorTextPrimary
                                         )
-                                        Spacer(Modifier.width(10.dp))
-                                        Column {
-                                            Text(entry.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(if (entry.isDir) "Thư mục" else "${entry.size / 1024} KB", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                    if (!entry.isDir) {
-                                        IconButton(onClick = {
-                                            scope.launch {
-                                                val dl = LanBridgeClient.buildPcFileUrl(bridgeUrl, entry.path, inline = false)
-                                                val r = LanBridgeClient.downloadToDownloads(context, dl, entry.name)
-                                                Toast.makeText(context, if (r.isSuccess) "Đã tải ${entry.name}" else "Lỗi tải", Toast.LENGTH_SHORT).show()
-                                            }
-                                        }) {
-                                            Icon(Icons.Rounded.Download, contentDescription = "Download")
-                                        }
+                                    ) {
+                                        Icon(Icons.Outlined.ArrowBack, contentDescription = "Quay lại", modifier = Modifier.size(18.dp))
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-
-                2 -> {
-                    // TAB 3: CLIPBOARD SYNC & REMOTE PC CONTROL
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        item {
-                            Text("Đồng bộ Clipboard 2 chiều", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Spacer(Modifier.height(6.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(
-                                    value = clipDraft,
-                                    onValueChange = { clipDraft = it },
+                                    value = pcSearch,
+                                    onValueChange = {
+                                        pcSearch = it
+                                        scope.launch {
+                                            LanBridgeClient.fetchPcDirectory(bridgeUrl, pcPath, pcSearch).onSuccess { res -> pcEntries = res.second }
+                                        }
+                                    },
                                     modifier = Modifier.weight(1f),
                                     singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    placeholder = { Text("Gửi link / OTP sang PC...") }
+                                    shape = RoundedCornerShape(10.dp),
+                                    placeholder = { Text(if (pcPath.isEmpty()) "Tìm ổ đĩa/thư mục..." else "Tìm tệp...", fontSize = 13.sp, color = ColorTextSecondary) },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = ColorTeal,
+                                        unfocusedBorderColor = ColorBorder,
+                                        focusedContainerColor = ColorBg,
+                                        unfocusedContainerColor = ColorBg
+                                    )
                                 )
-                                Button(onClick = {
-                                    val t = clipDraft.trim()
-                                    if (t.isNotEmpty()) {
-                                        clipDraft = ""
-                                        scope.launch {
-                                            LanBridgeClient.pushClipboard(bridgeUrl, t)
-                                            clipItems = LanBridgeClient.fetchClipboard(bridgeUrl)
+                                if (pcPath.isNotEmpty()) {
+                                    OutlinedIconButton(
+                                        onClick = { pcFolderUploadPicker.launch(arrayOf("*/*")) },
+                                        modifier = Modifier.size(40.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, ColorBorder),
+                                        colors = IconButtonDefaults.outlinedIconButtonColors(
+                                            containerColor = ColorCard,
+                                            contentColor = ColorTeal
+                                        )
+                                    ) {
+                                        Icon(Icons.Outlined.UploadFile, contentDescription = "Gửi vào đây", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (pcLoading) {
+                            Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = ColorTeal, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                            }
+                        } else if (pcEntries.isEmpty()) {
+                            LehaCard {
+                                Text(
+                                    if (isConnected) "Thư mục trống." else "Chưa kết nối máy tính.",
+                                    fontSize = 13.sp,
+                                    color = ColorTextSecondary
+                                )
+                            }
+                        } else {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(pcEntries, key = { it.path }) { entry ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                if (entry.isDir) {
+                                                    pcPath = entry.path
+                                                    pcSearch = ""
+                                                    scope.launch {
+                                                        pcLoading = true
+                                                        LanBridgeClient.fetchPcDirectory(bridgeUrl, pcPath, "").onSuccess { pcEntries = it.second }
+                                                        pcLoading = false
+                                                    }
+                                                } else {
+                                                    val viewUrl = LanBridgeClient.buildPcFileUrl(bridgeUrl, entry.path, inline = true)
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(viewUrl)))
+                                                }
+                                            },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = ColorCard,
+                                        border = BorderStroke(1.dp, ColorBorder)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                                Icon(
+                                                    imageVector = if (entry.isDir) Icons.Outlined.Folder else Icons.Outlined.Description,
+                                                    contentDescription = null,
+                                                    tint = if (entry.isDir) ColorFolderAmber else ColorTeal,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Spacer(Modifier.width(10.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        entry.name,
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = ColorTextPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        if (entry.isDir) "Thư mục" else formatFileSize(entry.size),
+                                                        fontSize = 11.5.sp,
+                                                        color = ColorTextSecondary
+                                                    )
+                                                }
+                                            }
+                                            if (!entry.isDir) {
+                                                IconButton(
+                                                    onClick = {
+                                                        val dl = LanBridgeClient.buildPcFileUrl(bridgeUrl, entry.path, inline = false)
+                                                        scope.launch {
+                                                            val r = LanBridgeClient.downloadAndSaveToGallery(context, dl, entry.name)
+                                                            Toast.makeText(
+                                                                context,
+                                                                if (r.isSuccess) "Đã lưu: ${r.getOrDefault(entry.name)}" else "Lỗi tải tệp",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(34.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Outlined.Download,
+                                                        contentDescription = "Tải về",
+                                                        tint = ColorTeal,
+                                                        modifier = Modifier.size(19.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
-                                }) {
-                                    Text("Gửi")
                                 }
-                            }
-                        }
-
-                        items(clipItems) { c ->
-                            ElevatedCard(shape = RoundedCornerShape(12.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(c.source, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                                        Text(c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    IconButton(onClick = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("LEHA AirLink", c.text))
-                                        Toast.makeText(context, "Đã chép vào Clipboard!", Toast.LENGTH_SHORT).show()
-                                    }) {
-                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy")
-                                    }
-                                }
-                            }
-                        }
-
-                        item {
-                            Spacer(Modifier.height(6.dp))
-                            Text("Điều khiển PC từ xa", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Spacer(Modifier.height(6.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = { scope.launch { remoteFeedback = LanBridgeClient.sendRemoteControl(bridgeUrl, "lock_screen").second } },
-                                    modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48))
-                                ) {
-                                    Icon(Icons.Rounded.Lock, contentDescription = null)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Khóa PC")
-                                }
-                                FilledTonalButton(
-                                    onClick = { scope.launch { remoteFeedback = LanBridgeClient.sendRemoteControl(bridgeUrl, "vol_mute").second } },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Icons.Rounded.VolumeOff, contentDescription = null)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Tắt tiếng")
-                                }
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = { scope.launch { remoteFeedback = LanBridgeClient.sendRemoteControl(bridgeUrl, "vol_down").second } },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("🔉 Âm -") }
-                                OutlinedButton(
-                                    onClick = { scope.launch { remoteFeedback = LanBridgeClient.sendRemoteControl(bridgeUrl, "media_play_pause").second } },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("⏯ Play/Pause") }
-                                OutlinedButton(
-                                    onClick = { scope.launch { remoteFeedback = LanBridgeClient.sendRemoteControl(bridgeUrl, "vol_up").second } },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("🔊 Âm +") }
-                            }
-                            if (remoteFeedback.isNotEmpty()) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(remoteFeedback, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
                 }
 
-                3 -> {
-                    // TAB 4: PHONE STORAGE SERVER FOR PC BROWSING
-                    ElevatedCard(shape = RoundedCornerShape(16.dp)) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Cho phép máy tính duyệt bộ nhớ điện thoại", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text(
-                                "Khi bật, máy tính chạy LEHA AirLink cùng WiFi sẽ tự động thấy điện thoại trong mục 'Duyệt tệp ĐT' (cổng 53413) để xem ảnh, video và tải tệp bất kỳ.",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Button(
-                                onClick = {
-                                    if (phoneServerOn) {
-                                        PhoneFileServer.stop()
-                                        phoneServerOn = false
-                                    } else {
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-                                            context.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")))
-                                        } else {
-                                            PhoneFileServer.start()
-                                            phoneServerOn = true
-                                        }
+                /* ==================== TAB 3: REMOTE PC FULL + WOL + CLIPBOARD ==================== */
+                2 -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        // 1. Live PC Screen Viewer & Touchpad
+                        item {
+                            LehaCard {
+                                SectionHeader(
+                                    text = "Màn hình & Chuột PC",
+                                    trailing = {
+                                        LehaCompactOutlineButton(
+                                            text = if (liveScreenEnabled) "Tắt xem" else "Xem màn hình",
+                                            icon = if (liveScreenEnabled) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                            onClick = { liveScreenEnabled = !liveScreenEnabled }
+                                        )
                                     }
-                                },
-                                modifier = Modifier.fillMaxWidth().height(48.dp),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text(if (phoneServerOn) "Đang mở (Bấm để tắt)" else "Bật chia sẻ bộ nhớ ĐT cho PC", fontWeight = FontWeight.Bold)
+                                )
+                                Spacer(Modifier.height(12.dp))
+
+                                if (liveScreenEnabled && screenBitmap != null) {
+                                    Image(
+                                        bitmap = screenBitmap!!.asImageBitmap(),
+                                        contentDescription = "PC Screen",
+                                        contentScale = ContentScale.FillWidth,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .border(1.dp, ColorBorder, RoundedCornerShape(12.dp))
+                                            .onSizeChanged { screenViewSize = it }
+                                            .pointerInput(bridgeUrl) {
+                                                detectTapGestures(
+                                                    onTap = { pos ->
+                                                        val nx = (pos.x / screenViewSize.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                                        val ny = (pos.y / screenViewSize.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                                        scope.launch {
+                                                            LanBridgeClient.sendRemoteInput(
+                                                                bridgeUrl,
+                                                                JSONObject().put("kind", "mouse_tap_abs").put("nx", nx).put("ny", ny).put("button", "left")
+                                                            )
+                                                        }
+                                                    },
+                                                    onDoubleTap = { pos ->
+                                                        val nx = (pos.x / screenViewSize.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                                        val ny = (pos.y / screenViewSize.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                                        scope.launch {
+                                                            LanBridgeClient.sendRemoteInput(
+                                                                bridgeUrl,
+                                                                JSONObject().put("kind", "mouse_tap_abs").put("nx", nx).put("ny", ny).put("button", "double")
+                                                            )
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                }
+
+                                // Interactive Trackpad Surface
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(126.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ColorMintBg)
+                                        .border(1.dp, ColorDashedTeal, RoundedCornerShape(12.dp))
+                                        .pointerInput(bridgeUrl) {
+                                            detectTapGestures(
+                                                onTap = {
+                                                    scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "left_click")) }
+                                                },
+                                                onDoubleTap = {
+                                                    scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "double_click")) }
+                                                }
+                                            )
+                                        }
+                                        .pointerInput(bridgeUrl) {
+                                            detectDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                val dx = (dragAmount.x * 1.6f).toInt()
+                                                val dy = (dragAmount.y * 1.6f).toInt()
+                                                if (dx != 0 || dy != 0) {
+                                                    scope.launch {
+                                                        LanBridgeClient.sendRemoteInput(
+                                                            bridgeUrl,
+                                                            JSONObject().put("kind", "mouse_move").put("dx", dx).put("dy", dy)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(Icons.Outlined.TouchApp, contentDescription = null, tint = ColorTeal, modifier = Modifier.size(22.dp))
+                                        Spacer(Modifier.height(4.dp))
+                                        Text("Bàn di chuột (kéo để di chuyển, chạm để nhấn)", fontSize = 12.sp, color = ColorTextSecondary)
+                                    }
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    LehaSecondaryButton("Chuột trái", modifier = Modifier.weight(1f)) {
+                                        scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "left_click")) }
+                                    }
+                                    LehaSecondaryButton("Chuột phải", modifier = Modifier.weight(1f)) {
+                                        scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "right_click")) }
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    LehaSecondaryButton("Cuộn lên", Icons.Outlined.KeyboardArrowUp, modifier = Modifier.weight(1f)) {
+                                        scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "scroll").put("delta", 240)) }
+                                    }
+                                    LehaSecondaryButton("Cuộn xuống", Icons.Outlined.KeyboardArrowDown, modifier = Modifier.weight(1f)) {
+                                        scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "scroll").put("delta", -240)) }
+                                    }
+                                }
                             }
                         }
+
+                        // 2. Keyboard & Shortcuts Card
+                        item {
+                            LehaCard {
+                                SectionHeader("Bàn phím & Phím tắt PC")
+                                Spacer(Modifier.height(10.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = remoteTypeDraft,
+                                        onValueChange = { remoteTypeDraft = it },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        placeholder = { Text("Gõ chữ trực tiếp vào PC...", fontSize = 13.sp, color = ColorTextSecondary) },
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = ColorTeal,
+                                            unfocusedBorderColor = ColorBorder
+                                        )
+                                    )
+                                    LehaPrimaryButton("Gửi") {
+                                        val txt = remoteTypeDraft
+                                        if (txt.isNotEmpty()) {
+                                            remoteTypeDraft = ""
+                                            scope.launch {
+                                                LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "type_text").put("text", txt))
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    LehaSecondaryButton("Enter", modifier = Modifier.weight(1f)) {
+                                        scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "key").put("key", "enter")) }
+                                    }
+                                    LehaSecondaryButton("Xóa", modifier = Modifier.weight(1f)) {
+                                        scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "key").put("key", "backspace")) }
+                                    }
+                                    LehaSecondaryButton("Esc", modifier = Modifier.weight(1f)) {
+                                        scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "key").put("key", "esc")) }
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    LehaSecondaryButton("Alt+Tab", modifier = Modifier.weight(1f)) {
+                                        scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "key").put("key", "alt_tab")) }
+                                    }
+                                    LehaSecondaryButton("Ctrl+C", modifier = Modifier.weight(1f)) {
+                                        scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "key").put("key", "ctrl_c")) }
+                                    }
+                                    LehaSecondaryButton("Ctrl+V", modifier = Modifier.weight(1f)) {
+                                        scope.launch { LanBridgeClient.sendRemoteInput(bridgeUrl, JSONObject().put("kind", "key").put("key", "ctrl_v")) }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3. Power & Wake-on-LAN Card (NO bright red solid buttons, all unified white outline + teal primary WOL)
+                        item {
+                            LehaCard {
+                                SectionHeader(
+                                    text = "Nguồn & Wake-on-LAN",
+                                    trailing = {
+                                        Text(
+                                            text = if (pcMac.isNotBlank()) pcMac else "Nhập MAC",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ColorTeal,
+                                            modifier = Modifier.clickable {
+                                                manualMacDraft = pcMac
+                                                showWolModal = true
+                                            }
+                                        )
+                                    }
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                LehaPrimaryButton(
+                                    text = "Bật máy từ xa (Wake-on-LAN)",
+                                    icon = Icons.Outlined.PowerSettingsNew,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        if (pcMac.isBlank()) {
+                                            manualMacDraft = ""
+                                            showWolModal = true
+                                        } else {
+                                            scope.launch {
+                                                val (_, msg) = LanBridgeClient.sendWakeOnLan(pcMac)
+                                                remoteStatusMsg = msg
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    LehaSecondaryButton("Khóa PC", Icons.Outlined.Lock, modifier = Modifier.weight(1f), isDanger = true) {
+                                        scope.launch { remoteStatusMsg = LanBridgeClient.sendRemotePower(bridgeUrl, "lock").second }
+                                    }
+                                    LehaSecondaryButton("Ngủ (Sleep)", Icons.Outlined.Bedtime, modifier = Modifier.weight(1f)) {
+                                        confirmPowerAction = "sleep" to "Đưa máy tính vào chế độ Ngủ?"
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    LehaSecondaryButton("Tắt màn hình", Icons.Outlined.Monitor, modifier = Modifier.weight(1f)) {
+                                        scope.launch { remoteStatusMsg = LanBridgeClient.sendRemotePower(bridgeUrl, "monitor_off").second }
+                                    }
+                                    LehaSecondaryButton("Khởi động lại", Icons.Outlined.RestartAlt, modifier = Modifier.weight(1f), isDanger = true) {
+                                        confirmPowerAction = "restart" to "Khởi động lại máy tính sau 5 giây?"
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                LehaSecondaryButton(
+                                    text = "Tắt máy tính",
+                                    icon = Icons.Outlined.PowerOff,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    isDanger = true
+                                ) {
+                                    confirmPowerAction = "shutdown" to "Tắt nguồn máy tính sau 5 giây?"
+                                }
+                                if (remoteStatusMsg.isNotBlank()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(remoteStatusMsg, fontSize = 12.sp, color = ColorTeal)
+                                }
+                            }
+                        }
+
+                        // 4. Media & Volume Card (NO emojis, NO lavender)
+                        item {
+                            LehaCard {
+                                SectionHeader("Âm thanh & Media")
+                                Spacer(Modifier.height(12.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    LehaSecondaryButton("Giảm", Icons.Outlined.VolumeDown, modifier = Modifier.weight(1f)) {
+                                        scope.launch { remoteStatusMsg = LanBridgeClient.sendRemoteControl(bridgeUrl, "vol_down").second }
+                                    }
+                                    LehaSecondaryButton("Tắt tiếng", Icons.Outlined.VolumeOff, modifier = Modifier.weight(1f)) {
+                                        scope.launch { remoteStatusMsg = LanBridgeClient.sendRemoteControl(bridgeUrl, "vol_mute").second }
+                                    }
+                                    LehaSecondaryButton("Tăng", Icons.Outlined.VolumeUp, modifier = Modifier.weight(1f)) {
+                                        scope.launch { remoteStatusMsg = LanBridgeClient.sendRemoteControl(bridgeUrl, "vol_up").second }
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    LehaSecondaryButton("Trước", Icons.Outlined.SkipPrevious, modifier = Modifier.weight(1f)) {
+                                        scope.launch { remoteStatusMsg = LanBridgeClient.sendRemoteControl(bridgeUrl, "media_prev").second }
+                                    }
+                                    LehaSecondaryButton("Phát/Dừng", Icons.Outlined.PlayArrow, modifier = Modifier.weight(1f)) {
+                                        scope.launch { remoteStatusMsg = LanBridgeClient.sendRemoteControl(bridgeUrl, "media_play_pause").second }
+                                    }
+                                    LehaSecondaryButton("Tiếp", Icons.Outlined.SkipNext, modifier = Modifier.weight(1f)) {
+                                        scope.launch { remoteStatusMsg = LanBridgeClient.sendRemoteControl(bridgeUrl, "media_next").second }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 5. Clipboard Sync Card
+                        item {
+                            LehaCard {
+                                SectionHeader(
+                                    text = "Clipboard hai chiều",
+                                    trailing = {
+                                        Text(
+                                            "Làm mới",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ColorTeal,
+                                            modifier = Modifier.clickable {
+                                                scope.launch { clipItems = LanBridgeClient.fetchClipboard(bridgeUrl) }
+                                            }
+                                        )
+                                    }
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = clipDraft,
+                                        onValueChange = { clipDraft = it },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        placeholder = { Text("Gửi liên kết/văn bản sang PC...", fontSize = 13.sp, color = ColorTextSecondary) },
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = ColorTeal,
+                                            unfocusedBorderColor = ColorBorder
+                                        )
+                                    )
+                                    LehaPrimaryButton("Gửi") {
+                                        val txt = clipDraft.trim()
+                                        if (txt.isNotEmpty()) {
+                                            clipDraft = ""
+                                            scope.launch {
+                                                LanBridgeClient.pushClipboard(bridgeUrl, txt)
+                                                clipItems = LanBridgeClient.fetchClipboard(bridgeUrl)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (clipItems.isNotEmpty()) {
+                                    Spacer(Modifier.height(10.dp))
+                                    clipItems.take(6).forEach { c ->
+                                        Surface(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = ColorBg,
+                                            border = BorderStroke(1.dp, ColorBorder)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(c.source, fontSize = 11.sp, color = ColorTeal, fontWeight = FontWeight.SemiBold)
+                                                    Text(c.text, fontSize = 13.sp, color = ColorTextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                        cm.setPrimaryClip(ClipData.newPlainText("LEHA AirLink", c.text))
+                                                        Toast.makeText(context, "Đã sao chép", Toast.LENGTH_SHORT).show()
+                                                    },
+                                                    modifier = Modifier.size(34.dp)
+                                                ) {
+                                                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Chép", tint = ColorTextSecondary, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                /* ==================== TAB 4: PHONE STORAGE ==================== */
+                3 -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        LehaCard {
+                            SectionHeader("Bộ nhớ điện thoại hai chiều")
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "Cho phép máy tính duyệt cây thư mục, xem nhanh và chép tệp trực tiếp vào bộ nhớ thiết bị qua cổng 53413.",
+                                fontSize = 13.sp,
+                                color = ColorTextSecondary
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            if (phoneServerOn) {
+                                LehaSecondaryButton(
+                                    text = "Đang chia sẻ (Nhấn để tắt)",
+                                    icon = Icons.Outlined.StopCircle,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    isDanger = true
+                                ) {
+                                    PhoneFileServer.stop()
+                                    phoneServerOn = false
+                                }
+                            } else {
+                                LehaPrimaryButton(
+                                    text = "Mở bộ nhớ ĐT cho máy tính",
+                                    icon = Icons.Outlined.FolderShared,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                        )
+                                    } else {
+                                        PhoneFileServer.start(context)
+                                        phoneServerOn = true
+                                    }
+                                }
+                            }
+                        }
+
+                        LehaCard {
+                            SectionHeader("Kết nối máy tính")
+                            Spacer(Modifier.height(10.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                LehaPrimaryButton("Quét mã QR", Icons.Outlined.QrCodeScanner, modifier = Modifier.weight(1f)) {
+                                    startQrScan()
+                                }
+                                LehaSecondaryButton("Nhập thủ công", Icons.Outlined.Link, modifier = Modifier.weight(1f)) {
+                                    manualUrlDraft = bridgeUrl
+                                    showConnectModal = true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /* ==================== SYNCHRONIZED WHITE POPUPS ==================== */
+
+    // 1. Incoming Batch Approval Popup (only shown when Auto-Save is OFF; approving saves all immediately to Gallery)
+    if (pendingConfirmBatch.isNotEmpty()) {
+        val batch = pendingConfirmBatch
+        LehaDialogFrame(
+            title = "Nhận ${batch.size} tệp từ $pcName",
+            subtitle = "Ảnh và video sẽ tự lưu vào Bộ sưu tập, tệp khác vào Tải xuống.",
+            onDismiss = { pendingConfirmBatch = emptyList() }
+        ) {
+            batch.take(4).forEach { f ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(f.name, fontSize = 13.sp, color = ColorTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    Text(formatFileSize(f.size), fontSize = 12.sp, color = ColorTextSecondary)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LehaSecondaryButton("Từ chối", modifier = Modifier.weight(1f)) {
+                    batch.forEach { processedFileIds.add(it.id) }
+                    pendingConfirmBatch = emptyList()
+                }
+                LehaPrimaryButton("Đồng ý lưu", modifier = Modifier.weight(1f)) {
+                    pendingConfirmBatch = emptyList()
+                    autoDownloadBatch(batch)
+                }
+            }
+        }
+    }
+
+    // 2. Manual Connection Popup (keeps URL input completely out of main screens!)
+    if (showConnectModal) {
+        LehaDialogFrame(
+            title = "Kết nối máy tính",
+            subtitle = "Dán liên kết từ mục Cầu nối Di động trên LEHA AirLink PC hoặc quét mã QR.",
+            onDismiss = { showConnectModal = false }
+        ) {
+            OutlinedTextField(
+                value = manualUrlDraft,
+                onValueChange = { manualUrlDraft = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                placeholder = { Text("http://192.168.x.x:53412/?t=...", fontSize = 13.sp, color = ColorTextSecondary) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = ColorTeal,
+                    unfocusedBorderColor = ColorBorder
+                )
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LehaSecondaryButton("Hủy", modifier = Modifier.weight(1f)) { showConnectModal = false }
+                LehaPrimaryButton("Kết nối", modifier = Modifier.weight(1f)) {
+                    bridgeUrl = manualUrlDraft.trim()
+                    LanBridgeClient.saveBridgeUrl(context, bridgeUrl)
+                    showConnectModal = false
+                    scope.launch { pollPcOnce(bridgeUrl) }
+                }
+            }
+        }
+    }
+
+    // 3. Wake-on-LAN MAC Editor Popup
+    if (showWolModal) {
+        LehaDialogFrame(
+            title = "Địa chỉ MAC Wake-on-LAN",
+            subtitle = "Lưu địa chỉ MAC của máy tính để bật nguồn từ xa ngay cả khi máy đang tắt.",
+            onDismiss = { showWolModal = false }
+        ) {
+            OutlinedTextField(
+                value = manualMacDraft,
+                onValueChange = { manualMacDraft = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                placeholder = { Text("AA:BB:CC:DD:EE:FF", fontSize = 13.sp, color = ColorTextSecondary) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = ColorTeal,
+                    unfocusedBorderColor = ColorBorder
+                )
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LehaSecondaryButton("Đóng", modifier = Modifier.weight(1f)) { showWolModal = false }
+                LehaPrimaryButton("Lưu & Bật máy", modifier = Modifier.weight(1f)) {
+                    pcMac = manualMacDraft.trim().uppercase()
+                    LanBridgeClient.savePcIdentity(context, pcName, pcMac)
+                    showWolModal = false
+                    scope.launch {
+                        val (_, msg) = LanBridgeClient.sendWakeOnLan(pcMac)
+                        remoteStatusMsg = msg
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Power Action Confirmation Popup
+    confirmPowerAction?.let { (actionKey, message) ->
+        LehaDialogFrame(
+            title = "Xác nhận nguồn máy tính",
+            subtitle = message,
+            onDismiss = { confirmPowerAction = null }
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LehaSecondaryButton("Hủy", modifier = Modifier.weight(1f)) { confirmPowerAction = null }
+                LehaPrimaryButton("Xác nhận", modifier = Modifier.weight(1f)) {
+                    confirmPowerAction = null
+                    scope.launch {
+                        val (_, msg) = LanBridgeClient.sendRemotePower(bridgeUrl, actionKey)
+                        remoteStatusMsg = msg
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
                 }
             }

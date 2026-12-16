@@ -20,6 +20,7 @@ from .discovery import PeerDiscovery
 from .events import EventBus
 from .fs_explorer import PCFileExplorer, PhoneExplorerHub
 from .mobile_server import MobileBridgeServer
+from .phone_mirror import PhoneMirrorManager
 from .pro_tools import ClipboardSyncHub
 from .tunnel import RemoteTunnelManager
 from .transfer import TransferEngine
@@ -56,7 +57,7 @@ def _find_app_hwnds(title_keyword: str = "LEHA AirLink") -> List[int]:
                 if length > 0:
                     buf = ctypes.create_unicode_buffer(length + 1)
                     user32.GetWindowTextW(hwnd, buf, length + 1)
-                    if title_keyword in buf.value:
+                    if buf.value.startswith(title_keyword):
                         hwnds.append(int(hwnd))
             return True
 
@@ -66,8 +67,8 @@ def _find_app_hwnds(title_keyword: str = "LEHA AirLink") -> List[int]:
         return []
 
 
-def _apply_win32_property_store_icon(hwnd: int, icon_path: Path) -> None:
-    """Set PKEY_AppUserModel_ID and PKEY_AppUserModel_RelaunchIconResource on HWND for Windows taskbar icon."""
+def _apply_win32_property_store_icon(hwnd: int, icon_path: Path, relaunch_cmd: str) -> None:
+    """Bind explicit AppUserModel properties onto HWND so Windows taskbar never falls back to a browser icon."""
     if os.name != "nt":
         return
     try:
@@ -95,54 +96,79 @@ def _apply_win32_property_store_icon(hwnd: int, icon_path: Path) -> None:
                 ("pad", ctypes.c_void_p),
             ]
 
-        # IID_IPropertyStore = {886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}
         iid_ps = GUID(0x886D8EEB, 0x8CF2, 0x4446, (ctypes.c_ubyte * 8)(0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99))
-        # FMTID AppUserModel = {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}
         fmtid_aum = GUID(0x9F4C2855, 0x9F79, 0x4B39, (ctypes.c_ubyte * 8)(0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3))
 
-        pkey_id = PROPERTYKEY(fmtid_aum, 5)        # PKEY_AppUserModel_ID
+        pkey_cmd = PROPERTYKEY(fmtid_aum, 2)       # PKEY_AppUserModel_RelaunchCommand
         pkey_icon = PROPERTYKEY(fmtid_aum, 3)      # PKEY_AppUserModel_RelaunchIconResource
         pkey_name = PROPERTYKEY(fmtid_aum, 4)      # PKEY_AppUserModel_RelaunchDisplayNameResource
+        pkey_id = PROPERTYKEY(fmtid_aum, 5)        # PKEY_AppUserModel_ID
 
         shell32 = ctypes.windll.shell32
         ole32 = ctypes.windll.ole32
-        ole32.CoInitialize(None)
+        ole32.CoTaskMemAlloc.argtypes = [ctypes.c_size_t]
+        ole32.CoTaskMemAlloc.restype = ctypes.c_void_p
+        ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+        ole32.CoTaskMemFree.restype = None
 
+        hr_co = ole32.CoInitialize(None)
         ps_ptr = ctypes.c_void_p()
-        hr = shell32.SHGetPropertyStoreForWindow(
-            ctypes.c_void_p(hwnd),
-            ctypes.byref(iid_ps),
-            ctypes.byref(ps_ptr),
-        )
-        if hr != 0 or not ps_ptr.value:
-            return
+        try:
+            hr = shell32.SHGetPropertyStoreForWindow(
+                ctypes.c_void_p(hwnd),
+                ctypes.byref(iid_ps),
+                ctypes.byref(ps_ptr),
+            )
+            if hr != 0 or not ps_ptr.value:
+                return
 
-        # IPropertyStore vtable: 0=QI, 1=AddRef, 2=Release, 3=GetCount, 4=GetAt, 5=GetValue, 6=SetValue, 7=Commit
-        vtable = ctypes.cast(ctypes.cast(ps_ptr, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
-        set_value_fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(PROPERTYKEY), ctypes.POINTER(PROPVARIANT))(vtable[6])
-        commit_fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(vtable[7])
-        release_fn = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])
+            vtable = ctypes.cast(
+                ctypes.cast(ps_ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            set_value_fn = ctypes.WINFUNCTYPE(
+                ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(PROPERTYKEY), ctypes.POINTER(PROPVARIANT)
+            )(vtable[6])
+            commit_fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(vtable[7])
+            release_fn = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])
 
-        VT_LPWSTR = 31
+            VT_LPWSTR = 31
 
-        def set_str(pkey: PROPERTYKEY, text: str) -> None:
-            buf = ctypes.create_unicode_buffer(text)
-            pv = PROPVARIANT()
-            pv.vt = VT_LPWSTR
-            pv.val = ctypes.cast(buf, ctypes.c_void_p).value
-            set_value_fn(ps_ptr, ctypes.byref(pkey), ctypes.byref(pv))
+            def set_str(pkey: PROPERTYKEY, text: str) -> None:
+                raw = text.encode("utf-16le") + b"\x00\x00"
+                mem = ole32.CoTaskMemAlloc(len(raw))
+                if not mem:
+                    return
+                try:
+                    ctypes.memmove(mem, raw, len(raw))
+                    pv = PROPVARIANT()
+                    pv.vt = VT_LPWSTR
+                    pv.val = mem
+                    set_value_fn(ps_ptr, ctypes.byref(pkey), ctypes.byref(pv))
+                finally:
+                    ole32.CoTaskMemFree(mem)
 
-        set_str(pkey_id, APP_USER_MODEL_ID)
-        set_str(pkey_icon, f"{str(icon_path)},0")
-        set_str(pkey_name, __app_name__)
-        commit_fn(ps_ptr)
-        release_fn(ps_ptr)
+            set_str(pkey_id, APP_USER_MODEL_ID)
+            set_str(pkey_icon, f"{str(icon_path)},0")
+            set_str(pkey_name, __app_name__)
+            if relaunch_cmd:
+                set_str(pkey_cmd, relaunch_cmd)
+            commit_fn(ps_ptr)
+            release_fn(ps_ptr)
+        finally:
+            if hr_co in (0, 1):
+                ole32.CoUninitialize()
     except Exception:
         return
 
 
-def _apply_windows_window_icon(icon_path: Path, title_keyword: str = "LEHA AirLink") -> None:
-    """Persistently apply the native .ico file to the desktop window title bar and taskbar."""
+def _watch_windows_window_icon(
+    icon_path: Path,
+    stop_event: threading.Event,
+    relaunch_cmd: str = "",
+    title_keyword: str = "LEHA AirLink",
+) -> None:
+    """Continuously enforce the native .ico icon on LEHA AirLink windows until shutdown."""
     if os.name != "nt" or not icon_path.is_file():
         return
     try:
@@ -152,38 +178,36 @@ def _apply_windows_window_icon(icon_path: Path, title_keyword: str = "LEHA AirLi
         IMAGE_ICON = 1
         LR_LOADFROMFILE = 0x0010
         WM_SETICON = 0x0080
+        WM_GETICON = 0x007F
         ICON_SMALL = 0
         ICON_BIG = 1
-        GCLP_HICON = -14
-        GCLP_HICONSM = -34
 
         hicon_small = user32.LoadImageW(None, str(icon_path), IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
-        hicon_big = user32.LoadImageW(None, str(icon_path), IMAGE_ICON, 64, 64, LR_LOADFROMFILE)
+        hicon_big = user32.LoadImageW(None, str(icon_path), IMAGE_ICON, 48, 48, LR_LOADFROMFILE)
         if not hicon_small and not hicon_big:
             return
 
-        set_class_ptr = getattr(user32, "SetClassLongPtrW", user32.SetClassLongW)
-        applied_props = set()
+        user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+        user32.SendMessageW.restype = ctypes.c_void_p
 
-        # Re-apply across several intervals so Chromium cannot revert WM_SETICON after page load
-        for delay in (0.35, 0.5, 0.7, 1.0, 1.5, 2.0, 2.5):
-            time.sleep(delay)
+        applied_props = set()
+        ticks = 0
+        while not stop_event.is_set():
             for hwnd in _find_app_hwnds(title_keyword):
+                hwnd_p = ctypes.c_void_p(hwnd)
                 if hicon_small:
-                    user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
-                    try:
-                        set_class_ptr(ctypes.c_void_p(hwnd), GCLP_HICONSM, ctypes.c_void_p(hicon_small))
-                    except Exception:
-                        pass
+                    cur_sm = user32.SendMessageW(hwnd_p, WM_GETICON, ctypes.c_void_p(ICON_SMALL), ctypes.c_void_p(0))
+                    if cur_sm != hicon_small:
+                        user32.SendMessageW(hwnd_p, WM_SETICON, ctypes.c_void_p(ICON_SMALL), ctypes.c_void_p(hicon_small))
                 if hicon_big:
-                    user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
-                    try:
-                        set_class_ptr(ctypes.c_void_p(hwnd), GCLP_HICON, ctypes.c_void_p(hicon_big))
-                    except Exception:
-                        pass
+                    cur_bg = user32.SendMessageW(hwnd_p, WM_GETICON, ctypes.c_void_p(ICON_BIG), ctypes.c_void_p(0))
+                    if cur_bg != hicon_big:
+                        user32.SendMessageW(hwnd_p, WM_SETICON, ctypes.c_void_p(ICON_BIG), ctypes.c_void_p(hicon_big))
                 if hwnd not in applied_props:
-                    _apply_win32_property_store_icon(hwnd, icon_path)
+                    _apply_win32_property_store_icon(hwnd, icon_path, relaunch_cmd)
                     applied_props.add(hwnd)
+            ticks += 1
+            stop_event.wait(0.35 if ticks < 20 else 1.2)
     except Exception:
         return
 
@@ -281,6 +305,7 @@ class LehaAirLinkApp:
             self.clipboard,
         )
         self.tunnel = RemoteTunnelManager(self._base_dir, self.bus, lambda: self.mobile.token)
+        self.mirror = PhoneMirrorManager(self._base_dir, self.bus)
         self.api = LocalAPIServer(
             config=self.config,
             bus=self.bus,
@@ -292,6 +317,7 @@ class LehaAirLinkApp:
             phone_hub=self.phone_hub,
             clipboard_hub=self.clipboard,
             tunnel=self.tunnel,
+            mirror=self.mirror,
             web_dir=self._web_dir,
             on_shutdown=self.shutdown,
             on_focus_window=self.focus_or_reopen_window,
@@ -322,6 +348,7 @@ class LehaAirLinkApp:
         if self._stop_event.is_set():
             return
         self._stop_event.set()
+        self.mirror.stop_all_mirrors()
         self.tunnel.stop_tunnel()
         self.clipboard.stop()
         self.mobile.stop()
@@ -365,9 +392,14 @@ class LehaAirLinkApp:
             import webview  # type: ignore
 
             threading.Thread(target=self._close_webview_on_stop, args=(webview,), daemon=True).start()
+            relaunch_cmd = (
+                f'"{sys.executable}"'
+                if getattr(sys, "frozen", False)
+                else f'wscript.exe "{self._base_dir / "LEHA_AirLink.vbs"}"'
+            )
             threading.Thread(
-                target=_apply_windows_window_icon,
-                args=(icon_file, __app_name__),
+                target=_watch_windows_window_icon,
+                args=(icon_file, self._stop_event, relaunch_cmd, __app_name__),
                 daemon=True,
             ).start()
             webview.create_window(
@@ -398,9 +430,14 @@ class LehaAirLinkApp:
             ]
             try:
                 self._ui_proc = subprocess.Popen(cmd)
+                relaunch_cmd = (
+                    f'"{sys.executable}"'
+                    if getattr(sys, "frozen", False)
+                    else f'wscript.exe "{self._base_dir / "LEHA_AirLink.vbs"}"'
+                )
                 threading.Thread(
-                    target=_apply_windows_window_icon,
-                    args=(icon_file, __app_name__),
+                    target=_watch_windows_window_icon,
+                    args=(icon_file, self._stop_event, relaunch_cmd, __app_name__),
                     daemon=True,
                 ).start()
                 return

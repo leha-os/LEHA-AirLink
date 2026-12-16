@@ -7,20 +7,27 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Handles Android System Share Sheet intents (ACTION_SEND & ACTION_SEND_MULTIPLE)
- * with a sleek Material 3 progress card.
+ * with synchronized LEHA AirLink styling and 3x concurrent high-speed upload.
  */
 class ShareReceiverActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,51 +35,98 @@ class ShareReceiverActivity : ComponentActivity() {
 
         val uris = extractSharedUris(intent)
         if (uris.isEmpty()) {
-            Toast.makeText(this, "Không có tệp hợp lệ để chia sẻ.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Không có tệp hợp lệ để gửi.", Toast.LENGTH_SHORT).show()
             finish()
             return
         }
 
         val savedUrl = LanBridgeClient.getSavedBridgeUrl(this)
         if (savedUrl.isBlank()) {
-            Toast.makeText(this, "Hãy mở LEHA AirLink và quét mã QR máy tính một lần trước khi Share.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Vui lòng quét mã QR máy tính trong LEHA AirLink trước.", Toast.LENGTH_LONG).show()
             startActivity(Intent(this, MainActivity::class.java))
             finish()
             return
         }
 
         setContent {
-            var currentIndex by remember { mutableIntStateOf(1) }
-            var progress by remember { mutableIntStateOf(0) }
-            var currentName by remember { mutableStateOf("Đang chuẩn bị...") }
+            var completedCount by remember { mutableIntStateOf(0) }
+            var currentProgress by remember { mutableIntStateOf(0) }
+            var currentName by remember { mutableStateOf("Đang kết nối...") }
 
             LaunchedEffect(Unit) {
-                launch {
-                    var okCount = 0
-                    for ((idx, uri) in uris.withIndex()) {
-                        currentIndex = idx + 1
-                        currentName = LanBridgeClient.resolveDisplayName(this@ShareReceiverActivity, uri)
-                        val res = LanBridgeClient.uploadUri(this@ShareReceiverActivity, savedUrl, uri) { pct ->
-                            progress = pct
+                val sem = Semaphore(3)
+                val okCounter = AtomicInteger(0)
+                val doneCounter = AtomicInteger(0)
+                uris.map { uri ->
+                    async {
+                        sem.withPermit {
+                            val name = LanBridgeClient.resolveDisplayName(this@ShareReceiverActivity, uri)
+                            currentName = name
+                            val res = LanBridgeClient.uploadUri(this@ShareReceiverActivity, savedUrl, uri) { pct ->
+                                currentProgress = pct
+                            }
+                            if (res.isSuccess) okCounter.incrementAndGet()
+                            completedCount = doneCounter.incrementAndGet()
                         }
-                        if (res.isSuccess) okCount += 1
                     }
-                    Toast.makeText(
-                        this@ShareReceiverActivity,
-                        "LEHA AirLink: Đã gửi $okCount/${uris.size} mục sang máy tính!",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    finish()
-                }
+                }.awaitAll()
+
+                Toast.makeText(
+                    this@ShareReceiverActivity,
+                    "LEHA AirLink: Đã gửi ${okCounter.get()}/${uris.size} mục sang máy tính",
+                    Toast.LENGTH_LONG
+                ).show()
+                finish()
             }
 
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF0D9488))) {
-                Surface(shape = RoundedCornerShape(20.dp), tonalElevation = 6.dp) {
-                    Column(modifier = Modifier.padding(22.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("LEHA AirLink — Chia sẻ sang PC", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text("Đang gửi ($currentIndex/${uris.size}): $currentName", fontSize = 13.sp, maxLines = 1)
-                        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-                        Text("$progress%", fontSize = 12.sp, color = Color(0xFF0D9488), fontWeight = FontWeight.Bold)
+            MaterialTheme(
+                colorScheme = lightColorScheme(
+                    primary = Color(0xFF4E9A8A),
+                    surface = Color.White,
+                    background = Color(0xFFF5F7F6)
+                )
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, Color(0xFFE9ECEB)),
+                    shadowElevation = 6.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "LEHA AirLink",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = Color(0xFF101D2A)
+                        )
+                        Text(
+                            "Đang gửi ($completedCount/${uris.size}): $currentName",
+                            fontSize = 13.sp,
+                            color = Color(0xFF6B7A80),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        LinearProgressIndicator(
+                            progress = {
+                                if (uris.size > 1) {
+                                    ((completedCount.toFloat() + (currentProgress / 100f)) / uris.size).coerceIn(0f, 1f)
+                                } else {
+                                    (currentProgress / 100f).coerceIn(0f, 1f)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
+                            color = Color(0xFF5CB98A),
+                            trackColor = Color(0xFFE9ECEB)
+                        )
+                        Text(
+                            "${if (uris.size > 1) "$completedCount/${uris.size}" else "$currentProgress%"}",
+                            fontSize = 12.sp,
+                            color = Color(0xFF4E9A8A),
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }

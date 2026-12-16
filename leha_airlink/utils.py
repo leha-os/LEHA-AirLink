@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -143,8 +144,305 @@ def open_file_in_os(path_str: str) -> bool:
         return False
 
 
+_PS_MODERN_FOLDER_TEMPLATE = """$code = @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class LehaModernFolder {
+    [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
+    private class FileOpenDialogRCW {}
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("d57c7288-d4ad-4768-be02-9d969532d960")]
+    private interface IFileOpenDialog {
+        [PreserveSig] int Show(IntPtr parent);
+        void SetFileTypes(); void SetFileTypeIndex(); void GetFileTypeIndex(); void Advise(); void Unadvise();
+        void SetOptions(uint fos);
+        void GetOptions(out uint fos);
+        void SetDefaultFolder(IShellItem psi);
+        void SetFolder(IShellItem psi);
+        void GetFolder(out IShellItem ppsi);
+        void GetCurrentSelection(out IShellItem ppsi);
+        void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string pszName);
+        void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
+        void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);
+        void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);
+        void GetResult(out IShellItem ppsi);
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE")]
+    private interface IShellItem {
+        void BindToHandler(); void GetParent();
+        void GetDisplayName(uint sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHCreateItemFromParsingName(string pszPath, IntPtr pbc, ref Guid riid, out IShellItem ppv);
+
+    public static string Pick(string initialDir) {
+        var dlg = (IFileOpenDialog)new FileOpenDialogRCW();
+        uint opts;
+        dlg.GetOptions(out opts);
+        dlg.SetOptions(opts | 0x00000020u | 0x00000040u | 0x00000800u);
+        dlg.SetTitle("LEHA AirLink - Chọn thư mục");
+        if (!string.IsNullOrEmpty(initialDir)) {
+            Guid iid = new Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE");
+            IShellItem folder;
+            if (SHCreateItemFromParsingName(initialDir, IntPtr.Zero, ref iid, out folder) == 0 && folder != null) {
+                dlg.SetFolder(folder);
+            }
+        }
+        int hr = dlg.Show(IntPtr.Zero);
+        if (hr != 0) return null;
+        IShellItem item;
+        dlg.GetResult(out item);
+        if (item == null) return null;
+        string path;
+        item.GetDisplayName(0x80058000u, out path);
+        return path;
+    }
+}
+"@
+Add-Type -TypeDefinition $code -Language CSharp
+$picked = [LehaModernFolder]::Pick('__INIT__')
+$json = ConvertTo-Json -InputObject $picked -Compress
+[System.IO.File]::WriteAllText('__OUT__', $json, [System.Text.Encoding]::UTF8)
+"""
+
+
+def _run_win32_com_dialog(kind: str, initial_dir: str = "") -> Tuple[bool, Any]:
+    """Open the modern Windows 10/11 Explorer dialog via COM IFileOpenDialog on a clean STA thread."""
+    if os.name != "nt":
+        return False, None
+
+    result_box: Dict[str, Any] = {"ok": False, "value": [] if kind == "files" else None}
+
+    def _sta_worker() -> None:
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [
+                ("Data1", wintypes.DWORD),
+                ("Data2", wintypes.WORD),
+                ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
+        def _vtable(ptr_val: int):
+            vtable_addr = ctypes.cast(ctypes.c_void_p(ptr_val), ctypes.POINTER(ctypes.c_void_p))[0]
+            return ctypes.cast(ctypes.c_void_p(vtable_addr), ctypes.POINTER(ctypes.c_void_p))
+
+        def _release(ptr_val: int) -> None:
+            if not ptr_val:
+                return
+            try:
+                vt = _vtable(ptr_val)
+                rel = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vt[2])
+                rel(ctypes.c_void_p(ptr_val))
+            except Exception:
+                pass
+
+        ole32 = ctypes.windll.ole32
+        shell32 = ctypes.windll.shell32
+        user32 = ctypes.windll.user32
+
+        ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+        ole32.CoInitializeEx.restype = ctypes.c_long
+        ole32.CoCreateInstance.argtypes = [
+            ctypes.POINTER(GUID),
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(GUID),
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        ole32.CoCreateInstance.restype = ctypes.c_long
+        ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+        ole32.CoTaskMemFree.restype = None
+
+        shell32.SHCreateItemFromParsingName.argtypes = [
+            wintypes.LPCWSTR,
+            ctypes.c_void_p,
+            ctypes.POINTER(GUID),
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        shell32.SHCreateItemFromParsingName.restype = ctypes.c_long
+
+        COINIT_APARTMENTTHREADED = 0x2
+        COINIT_DISABLE_OLE1DDE = 0x4
+        CLSCTX_INPROC_SERVER = 0x1
+        FOS_PICKFOLDERS = 0x00000020
+        FOS_FORCEFILESYSTEM = 0x00000040
+        FOS_ALLOWMULTISELECT = 0x00000200
+        FOS_PATHMUSTEXIST = 0x00000800
+        FOS_FILEMUSTEXIST = 0x00001000
+        SIGDN_FILESYSPATH = 0x80058000
+        HRESULT_CANCELLED = -2147023673  # 0x800704C7
+
+        clsid_open = GUID(0xDC1C5A9C, 0xE88A, 0x4DDE, (ctypes.c_ubyte * 8)(0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7))
+        iid_open = GUID(0xD57C7288, 0xD4AD, 0x4768, (ctypes.c_ubyte * 8)(0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60))
+        iid_item = GUID(0x43826D1E, 0xE718, 0x42EE, (ctypes.c_ubyte * 8)(0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE))
+
+        hr_init = ole32.CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+        need_uninit = hr_init in (0, 1)
+        dlg_ptr = ctypes.c_void_p()
+        init_item = ctypes.c_void_p()
+
+        try:
+            try:
+                user32.AllowSetForegroundWindow(-1)
+            except Exception:
+                pass
+
+            hr = ole32.CoCreateInstance(
+                ctypes.byref(clsid_open),
+                None,
+                CLSCTX_INPROC_SERVER,
+                ctypes.byref(iid_open),
+                ctypes.byref(dlg_ptr),
+            )
+            if hr < 0 or not dlg_ptr.value:
+                return
+
+            vt = _vtable(dlg_ptr.value)
+            show_fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.HWND)(vt[3])
+            set_opts_fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.DWORD)(vt[9])
+            get_opts_fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD))(vt[10])
+            set_folder_fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p)(vt[12])
+            set_title_fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.LPCWSTR)(vt[17])
+            get_result_fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(vt[20])
+            get_results_fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(vt[27])
+
+            opts = wintypes.DWORD(0)
+            get_opts_fn(dlg_ptr, ctypes.byref(opts))
+            if kind == "folder":
+                new_opts = opts.value | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST
+                set_title_fn(dlg_ptr, "LEHA AirLink - Chọn thư mục")
+            else:
+                new_opts = opts.value | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST
+                set_title_fn(dlg_ptr, "LEHA AirLink - Chọn tệp")
+            set_opts_fn(dlg_ptr, new_opts)
+
+            if initial_dir and os.path.isdir(initial_dir):
+                hr_dir = shell32.SHCreateItemFromParsingName(
+                    initial_dir, None, ctypes.byref(iid_item), ctypes.byref(init_item)
+                )
+                if hr_dir >= 0 and init_item.value:
+                    set_folder_fn(dlg_ptr, init_item)
+
+            # Use NULL hwndOwner (0) to avoid cross-process ownership errors with Edge/Chrome/Vivaldi
+            hr_show = show_fn(dlg_ptr, wintypes.HWND(0))
+            if hr_show == HRESULT_CANCELLED:
+                result_box["ok"] = True
+                result_box["value"] = [] if kind == "files" else None
+                return
+            if hr_show < 0:
+                return
+
+            if kind == "folder":
+                item_ptr = ctypes.c_void_p()
+                if get_result_fn(dlg_ptr, ctypes.byref(item_ptr)) >= 0 and item_ptr.value:
+                    try:
+                        ivt = _vtable(item_ptr.value)
+                        get_name_fn = ctypes.WINFUNCTYPE(
+                            ctypes.c_long, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)
+                        )(ivt[5])
+                        name_ptr = ctypes.c_void_p()
+                        if get_name_fn(item_ptr, SIGDN_FILESYSPATH, ctypes.byref(name_ptr)) >= 0 and name_ptr.value:
+                            try:
+                                result_box["value"] = ctypes.wstring_at(name_ptr.value)
+                            finally:
+                                ole32.CoTaskMemFree(name_ptr)
+                        result_box["ok"] = True
+                    finally:
+                        _release(item_ptr.value)
+            else:
+                arr_ptr = ctypes.c_void_p()
+                if get_results_fn(dlg_ptr, ctypes.byref(arr_ptr)) >= 0 and arr_ptr.value:
+                    selected: List[str] = []
+                    try:
+                        avt = _vtable(arr_ptr.value)
+                        get_count_fn = ctypes.WINFUNCTYPE(
+                            ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)
+                        )(avt[7])
+                        get_at_fn = ctypes.WINFUNCTYPE(
+                            ctypes.c_long, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)
+                        )(avt[8])
+                        count = wintypes.DWORD(0)
+                        if get_count_fn(arr_ptr, ctypes.byref(count)) >= 0:
+                            for idx in range(count.value):
+                                it_ptr = ctypes.c_void_p()
+                                if get_at_fn(arr_ptr, idx, ctypes.byref(it_ptr)) >= 0 and it_ptr.value:
+                                    try:
+                                        ivt = _vtable(it_ptr.value)
+                                        get_name_fn = ctypes.WINFUNCTYPE(
+                                            ctypes.c_long, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)
+                                        )(ivt[5])
+                                        name_ptr = ctypes.c_void_p()
+                                        if get_name_fn(it_ptr, SIGDN_FILESYSPATH, ctypes.byref(name_ptr)) >= 0 and name_ptr.value:
+                                            try:
+                                                selected.append(ctypes.wstring_at(name_ptr.value))
+                                            finally:
+                                                ole32.CoTaskMemFree(name_ptr)
+                                    finally:
+                                        _release(it_ptr.value)
+                        result_box["ok"] = True
+                        result_box["value"] = selected
+                    finally:
+                        _release(arr_ptr.value)
+        except Exception:
+            pass
+        finally:
+            if init_item.value:
+                _release(init_item.value)
+            if dlg_ptr.value:
+                _release(dlg_ptr.value)
+            if need_uninit:
+                try:
+                    ole32.CoUninitialize()
+                except Exception:
+                    pass
+
+    worker = threading.Thread(target=_sta_worker, name="leha-win32-dlg", daemon=True)
+    worker.start()
+    worker.join(timeout=300.0)
+    return bool(result_box["ok"]), result_box["value"]
+
+
+def _run_win32_ps_modern_folder_dialog(initial_dir: str = "") -> Tuple[bool, Optional[str]]:
+    """Fallback modern Windows 10/11 Explorer folder dialog via compiled C# IFileOpenDialog in PowerShell STA."""
+    if os.name != "nt":
+        return False, None
+
+    fd, out_file = tempfile.mkstemp(prefix="leha_fdir_", suffix=".json")
+    os.close(fd)
+    try:
+        esc_out = out_file.replace("'", "''")
+        esc_init = (initial_dir or "").replace("'", "''")
+        ps = _PS_MODERN_FOLDER_TEMPLATE.replace("__INIT__", esc_init).replace("__OUT__", esc_out)
+        encoded = base64.b64encode(ps.encode("utf-16le")).decode("ascii")
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+            capture_output=True,
+            timeout=180,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if proc.returncode == 0 and os.path.isfile(out_file):
+            raw = Path(out_file).read_text(encoding="utf-8-sig").strip()
+            if raw:
+                parsed = json.loads(raw)
+                return True, parsed if isinstance(parsed, str) and parsed else None
+    except Exception:
+        pass
+    finally:
+        try:
+            os.unlink(out_file)
+        except OSError:
+            pass
+    return False, None
+
+
 def _run_tk_temp_dialog(kind: str, initial_dir: str = "") -> Tuple[bool, Any]:
-    """Run tkinter filedialog in an isolated child process writing UTF-8 JSON to a temp file."""
+    """Non-Windows tkinter file/folder dialog running in an isolated child process."""
     if getattr(sys, "frozen", False):
         return False, None
 
@@ -169,14 +467,10 @@ def _run_tk_temp_dialog(kind: str, initial_dir: str = "") -> Tuple[bool, Any]:
             "root.destroy()\n"
             "pathlib.Path(out_path).write_text(json.dumps(res, ensure_ascii=False), encoding='utf-8')\n"
         )
-        kwargs: Dict[str, Any] = {}
-        if os.name == "nt":
-            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         proc = subprocess.run(
             [sys.executable, "-c", script, out_file, kind, initial_dir or ""],
             capture_output=True,
             timeout=180,
-            **kwargs,
         )
         if proc.returncode == 0 and os.path.isfile(out_file):
             raw = Path(out_file).read_text(encoding="utf-8").strip()
@@ -192,120 +486,42 @@ def _run_tk_temp_dialog(kind: str, initial_dir: str = "") -> Tuple[bool, Any]:
     return False, None
 
 
-def _run_windows_ps_dialog(kind: str, initial_dir: str = "") -> Tuple[bool, Any]:
-    """Native Windows file/folder dialog via PowerShell STA writing UTF-8 JSON to a temp file."""
-    if os.name != "nt":
-        return False, None
-
-    fd, out_file = tempfile.mkstemp(prefix="leha_psdlg_", suffix=".json")
-    os.close(fd)
-    try:
-        escaped_out = out_file.replace("'", "''")
-        escaped_init = (initial_dir or "").replace("'", "''")
-        if kind == "files":
-            ps_body = (
-                "Add-Type -AssemblyName System.Windows.Forms\n"
-                "[System.Windows.Forms.Application]::EnableVisualStyles()\n"
-                "$owner = New-Object System.Windows.Forms.Form\n"
-                "$owner.TopMost = $true\n"
-                "$owner.StartPosition = 'CenterScreen'\n"
-                "$owner.ShowInTaskbar = $false\n"
-                "$owner.Opacity = 0\n"
-                "$owner.Show()\n"
-                "$dlg = New-Object System.Windows.Forms.OpenFileDialog\n"
-                "$dlg.Title = 'LEHA AirLink - Select Files'\n"
-                "$dlg.Multiselect = $true\n"
-                "$dlg.AutoUpgradeEnabled = $true\n"
-                "$res = @()\n"
-                "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {\n"
-                "  $res = @($dlg.FileNames)\n"
-                "}\n"
-                "$owner.Close(); $owner.Dispose()\n"
-                "$json = ConvertTo-Json -InputObject $res -Compress\n"
-                f"[System.IO.File]::WriteAllText('{escaped_out}', $json, [System.Text.Encoding]::UTF8)\n"
-            )
-        else:
-            ps_body = (
-                "Add-Type -AssemblyName System.Windows.Forms\n"
-                "[System.Windows.Forms.Application]::EnableVisualStyles()\n"
-                "$owner = New-Object System.Windows.Forms.Form\n"
-                "$owner.TopMost = $true\n"
-                "$owner.StartPosition = 'CenterScreen'\n"
-                "$owner.ShowInTaskbar = $false\n"
-                "$owner.Opacity = 0\n"
-                "$owner.Show()\n"
-                "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog\n"
-                "$dlg.Description = 'LEHA AirLink - Select Folder'\n"
-                "$dlg.UseDescriptionForTitle = $true\n"
-                "$dlg.ShowNewFolderButton = $true\n"
-                f"if ('{escaped_init}' -ne '' -and (Test-Path -LiteralPath '{escaped_init}')) {{ $dlg.SelectedPath = '{escaped_init}' }}\n"
-                "$res = $null\n"
-                "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {\n"
-                "  $res = $dlg.SelectedPath\n"
-                "}\n"
-                "$owner.Close(); $owner.Dispose()\n"
-                "$json = ConvertTo-Json -InputObject $res -Compress\n"
-                f"[System.IO.File]::WriteAllText('{escaped_out}', $json, [System.Text.Encoding]::UTF8)\n"
-            )
-
-        encoded = base64.b64encode(ps_body.encode("utf-16le")).decode("ascii")
-        proc = subprocess.run(
-            ["powershell", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
-            capture_output=True,
-            timeout=180,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        if proc.returncode == 0 and os.path.isfile(out_file):
-            raw = Path(out_file).read_text(encoding="utf-8-sig").strip()
-            if raw:
-                parsed = json.loads(raw)
-                if kind == "files":
-                    if isinstance(parsed, str):
-                        return True, [parsed]
-                    if isinstance(parsed, list):
-                        return True, [str(x) for x in parsed if x]
-                    return True, []
-                return True, parsed if isinstance(parsed, str) and parsed else None
-    except Exception:
-        pass
-    finally:
-        try:
-            os.unlink(out_file)
-        except OSError:
-            pass
-    return False, None
-
-
 def pick_files_dialog_ex() -> Tuple[bool, List[str]]:
-    """Open native multi-file chooser using temp-file Tk with Windows PowerShell STA fallback."""
+    """Open modern native multi-file chooser."""
+    if os.name == "nt":
+        ok, res = _run_win32_com_dialog("files")
+        if ok:
+            return True, list(res or [])
     ok, res = _run_tk_temp_dialog("files")
-    if ok:
-        return True, list(res or [])
-    ok, res = _run_windows_ps_dialog("files")
     if ok:
         return True, list(res or [])
     return False, []
 
 
 def pick_folder_dialog_ex(initial_dir: str = "") -> Tuple[bool, Optional[str]]:
-    """Open native folder chooser using temp-file Tk with Windows PowerShell STA fallback."""
+    """Open modern Windows 10/11 Explorer folder picker (never falls back to legacy tree dialog on Windows)."""
+    if os.name == "nt":
+        ok, res = _run_win32_com_dialog("folder", initial_dir=initial_dir)
+        if ok:
+            return True, res if isinstance(res, str) and res else None
+        ok, res = _run_win32_ps_modern_folder_dialog(initial_dir=initial_dir)
+        if ok:
+            return True, res
+        return False, None
     ok, res = _run_tk_temp_dialog("folder", initial_dir=initial_dir)
-    if ok:
-        return True, res if isinstance(res, str) and res else None
-    ok, res = _run_windows_ps_dialog("folder", initial_dir=initial_dir)
     if ok:
         return True, res if isinstance(res, str) and res else None
     return False, None
 
 
 def pick_files_dialog() -> List[str]:
-    """Open native multi-file chooser and return selected paths."""
+    """Open modern native multi-file chooser and return selected paths."""
     _, paths = pick_files_dialog_ex()
     return paths
 
 
 def pick_folder_dialog(initial_dir: str = "") -> Optional[str]:
-    """Open native folder chooser and return selected directory path."""
+    """Open modern native folder chooser and return selected directory path."""
     _, folder = pick_folder_dialog_ex(initial_dir)
     return folder
 
@@ -369,7 +585,7 @@ def set_windows_startup(enabled: bool, minimized: bool = False) -> Tuple[bool, s
 
 
 def check_windows_share_menu_status() -> bool:
-    """Check whether LEHA AirLink is registered in the Windows Explorer right-click / SendTo menus."""
+    """Check whether LEHA AirLink is registered in the Windows Explorer right-click/SendTo menus."""
     if os.name != "nt":
         return False
     try:
@@ -431,7 +647,7 @@ def set_windows_share_menu(enabled: bool, app_root: Optional[Path] = None) -> Tu
                     timeout=10,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
-            return True, "Installed LEHA AirLink into Windows Share / SendTo menus."
+            return True, "Installed LEHA AirLink into Windows Share/SendTo menus."
 
         for reg_path in shell_roots:
             try:
@@ -447,7 +663,7 @@ def set_windows_share_menu(enabled: bool, app_root: Optional[Path] = None) -> Tu
                 sendto_lnk.unlink()
             except OSError:
                 pass
-        return True, "Removed LEHA AirLink from Windows Share / SendTo menus."
+        return True, "Removed LEHA AirLink from Windows Share/SendTo menus."
     except Exception as exc:
         return False, str(exc)
 

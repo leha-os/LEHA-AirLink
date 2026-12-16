@@ -1,31 +1,42 @@
 package vn.leha.airlink
 
+import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.URL
 import java.net.URLEncoder
-
-data class DiscoveredHost(
-    val name: String,
-    val ip: String,
-    val mobilePort: Int = 53412
-)
 
 data class StagedFileItem(
     val id: String,
     val name: String,
     val size: Long
+)
+
+data class PcConnectionState(
+    val pcName: String,
+    val pcMac: String,
+    val remoteFullControl: Boolean,
+    val files: List<StagedFileItem>
 )
 
 data class PcEntryItem(
@@ -45,7 +56,13 @@ data class ClipboardEntryItem(
 object LanBridgeClient {
     private const val PREF_NAME = "leha_airlink_prefs"
     private const val KEY_BRIDGE_URL = "bridge_url"
-    private const val UDP_DISCOVERY_PORT = 53410
+    private const val KEY_PC_MAC = "pc_mac"
+    private const val KEY_PC_NAME = "pc_name"
+    private const val KEY_AUTO_SAVE = "auto_save_incoming"
+    private const val IO_BUFFER = 512 * 1024  // 512 KB streaming buffer for LAN saturation
+
+    private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
+    private val VIDEO_EXTS = setOf("mp4", "mov", "m4v", "mkv", "webm", "avi", "3gp")
 
     fun saveBridgeUrl(context: Context, rawUrl: String) {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -59,6 +76,35 @@ object LanBridgeClient {
             .getString(KEY_BRIDGE_URL, "") ?: ""
     }
 
+    fun savePcIdentity(context: Context, name: String, mac: String) {
+        val editor = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+        if (name.isNotBlank()) editor.putString(KEY_PC_NAME, name.trim())
+        if (mac.isNotBlank()) editor.putString(KEY_PC_MAC, mac.trim().uppercase())
+        editor.apply()
+    }
+
+    fun getSavedPcName(context: Context): String {
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PC_NAME, "") ?: ""
+    }
+
+    fun getSavedPcMac(context: Context): String {
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PC_MAC, "") ?: ""
+    }
+
+    fun setAutoSaveEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_SAVE, enabled)
+            .apply()
+    }
+
+    fun isAutoSaveEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_SAVE, true)
+    }
+
     private fun parseEndpoint(bridgeUrl: String): Triple<String, String, String>? {
         val clean = bridgeUrl.trim()
         if (clean.isEmpty()) return null
@@ -70,57 +116,67 @@ object LanBridgeClient {
         return Triple("$scheme://$authority", token, clean)
     }
 
-    suspend fun discoverHosts(timeoutMs: Int = 3200): List<DiscoveredHost> = withContext(Dispatchers.IO) {
-        val found = LinkedHashMap<String, DiscoveredHost>()
-        var socket: DatagramSocket? = null
-        try {
-            socket = DatagramSocket(UDP_DISCOVERY_PORT).apply {
-                reuseAddress = true
-                soTimeout = 500
-            }
-            val buf = ByteArray(4096)
-            val deadline = System.currentTimeMillis() + timeoutMs
-            while (System.currentTimeMillis() < deadline) {
-                try {
-                    val packet = DatagramPacket(buf, buf.size)
-                    socket.receive(packet)
-                    val obj = JSONObject(String(packet.data, 0, packet.length, Charsets.UTF_8))
-                    if (obj.optString("proto") == "LEHA-LINK/1.0" && obj.optString("kind") == "presence") {
-                        val ip = packet.address.hostAddress ?: continue
-                        found[ip] = DiscoveredHost(name = obj.optString("name", ip), ip = ip)
-                    }
-                } catch (_: Exception) {
-                }
-            }
-        } catch (_: Exception) {
-        } finally {
-            socket?.close()
+    private fun mimeFromName(fileName: String): String {
+        return when (fileName.substringAfterLast('.', "").lowercase()) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "heic", "heif" -> "image/heic"
+            "bmp" -> "image/bmp"
+            "mp4", "m4v" -> "video/mp4"
+            "mov" -> "video/quicktime"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "avi" -> "video/x-msvideo"
+            "pdf" -> "application/pdf"
+            "zip" -> "application/zip"
+            else -> "application/octet-stream"
         }
-        found.values.toList()
     }
 
-    suspend fun fetchStagedFiles(bridgeUrl: String): Result<Pair<String, List<StagedFileItem>>> = withContext(Dispatchers.IO) {
+    suspend fun fetchPcState(bridgeUrl: String): Result<PcConnectionState> = withContext(Dispatchers.IO) {
         try {
-            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext Result.failure(IllegalArgumentException("Invalid URL"))
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext Result.failure(IllegalArgumentException("Chưa cấu hình kết nối"))
             val url = "$base/api/files?t=${URLEncoder.encode(token, "UTF-8")}"
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 8000
+                connectTimeout = 4000
+                readTimeout = 6000
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             conn.disconnect()
             val obj = JSONObject(body)
-            if (!obj.optBoolean("ok")) return@withContext Result.failure(RuntimeException(obj.optString("error", "Auth failed")))
+            if (!obj.optBoolean("ok")) return@withContext Result.failure(RuntimeException(obj.optString("error", "Từ chối truy cập")))
             val pcName = obj.optString("pc_name", "LEHA PC")
+            val pcMac = obj.optString("mac", "")
+            val fullRemote = obj.optBoolean("remote_full_control", true)
             val arr = obj.optJSONArray("files") ?: JSONArray()
             val list = ArrayList<StagedFileItem>()
             for (i in 0 until arr.length()) {
                 val it = arr.getJSONObject(i)
                 list.add(StagedFileItem(it.getString("id"), it.getString("name"), it.optLong("size", 0)))
             }
-            Result.success(pcName to list)
+            Result.success(PcConnectionState(pcName, pcMac, fullRemote, list))
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    suspend fun ackStagedDownload(bridgeUrl: String, fileId: String) = withContext(Dispatchers.IO) {
+        try {
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext
+            val url = "$base/api/mobile/ack-download?t=${URLEncoder.encode(token, "UTF-8")}"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 3000
+                readTimeout = 4000
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.use { it.write(JSONObject().put("file_id", fileId).toString().toByteArray(Charsets.UTF_8)) }
+            conn.responseCode
+            conn.disconnect()
+        } catch (_: Exception) {
         }
     }
 
@@ -137,7 +193,7 @@ object LanBridgeClient {
     suspend fun fetchPcDirectory(bridgeUrl: String, path: String = "", query: String = ""): Result<Pair<Boolean, List<PcEntryItem>>> =
         withContext(Dispatchers.IO) {
             try {
-                val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext Result.failure(IllegalArgumentException("Invalid URL"))
+                val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext Result.failure(IllegalArgumentException("Chưa kết nối"))
                 val url = "$base/api/pc/list?t=${URLEncoder.encode(token, "UTF-8")}&path=${URLEncoder.encode(path, "UTF-8")}&q=${URLEncoder.encode(query, "UTF-8")}"
                 val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5000
@@ -146,7 +202,7 @@ object LanBridgeClient {
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 conn.disconnect()
                 val obj = JSONObject(body)
-                if (!obj.optBoolean("ok")) return@withContext Result.failure(RuntimeException(obj.optString("error", "Failed")))
+                if (!obj.optBoolean("ok")) return@withContext Result.failure(RuntimeException(obj.optString("error", "Không thể đọc thư mục")))
                 val atRoots = obj.optBoolean("at_roots", false)
                 val out = ArrayList<PcEntryItem>()
                 if (atRoots) {
@@ -178,6 +234,115 @@ object LanBridgeClient {
                 Result.failure(e)
             }
         }
+
+    /** High-speed streamed download that automatically saves photos/videos directly into the phone Gallery (MediaStore). */
+    suspend fun downloadAndSaveToGallery(
+        context: Context,
+        downloadUrl: String,
+        fileName: String,
+        onProgress: (Int) -> Unit = {}
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 90000
+                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.0.0")
+            }
+            val totalLen = conn.contentLengthLong
+            val ext = fileName.substringAfterLast('.', "").lowercase()
+            val isImage = ext in IMAGE_EXTS
+            val isVideo = ext in VIDEO_EXTS
+            val mime = mimeFromName(fileName)
+
+            val savedLabel: String
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val collection: Uri
+                val relDir: String
+                when {
+                    isImage -> {
+                        collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        relDir = "${Environment.DIRECTORY_PICTURES}/LEHA AirLink"
+                        savedLabel = "Bộ sưu tập/$fileName"
+                    }
+                    isVideo -> {
+                        collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        relDir = "${Environment.DIRECTORY_MOVIES}/LEHA AirLink"
+                        savedLabel = "Bộ sưu tập/$fileName"
+                    }
+                    else -> {
+                        collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        relDir = "${Environment.DIRECTORY_DOWNLOADS}/LEHA AirLink"
+                        savedLabel = "Tải xuống/$fileName"
+                    }
+                }
+
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val itemUri = resolver.insert(collection, values)
+                    ?: return@withContext Result.failure(IllegalStateException("Không tạo được tệp đích trên bộ nhớ"))
+
+                try {
+                    BufferedInputStream(conn.inputStream, IO_BUFFER).use { inp ->
+                        resolver.openOutputStream(itemUri)?.use { rawOut ->
+                            BufferedOutputStream(rawOut, IO_BUFFER).use { out ->
+                                val buf = ByteArray(IO_BUFFER)
+                                var done = 0L
+                                var n: Int
+                                while (inp.read(buf).also { n = it } != -1) {
+                                    out.write(buf, 0, n)
+                                    done += n
+                                    if (totalLen > 0) onProgress(((done * 100) / totalLen).toInt().coerceIn(0, 100))
+                                }
+                                out.flush()
+                            }
+                        } ?: throw IllegalStateException("Không mở được luồng ghi tệp")
+                    }
+                    val finishVals = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                    resolver.update(itemUri, finishVals, null, null)
+                } catch (e: Exception) {
+                    resolver.delete(itemUri, null, null)
+                    throw e
+                }
+            } else {
+                val baseDir = when {
+                    isImage -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+                    isVideo -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+                    else -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                }
+                val dir = File(baseDir, "LEHA AirLink").apply { mkdirs() }
+                val outFile = File(dir, fileName)
+                BufferedInputStream(conn.inputStream, IO_BUFFER).use { inp ->
+                    BufferedOutputStream(FileOutputStream(outFile), IO_BUFFER).use { out ->
+                        val buf = ByteArray(IO_BUFFER)
+                        var done = 0L
+                        var n: Int
+                        while (inp.read(buf).also { n = it } != -1) {
+                            out.write(buf, 0, n)
+                            done += n
+                            if (totalLen > 0) onProgress(((done * 100) / totalLen).toInt().coerceIn(0, 100))
+                        }
+                        out.flush()
+                    }
+                }
+                if (isImage || isVideo) {
+                    MediaScannerConnection.scanFile(context, arrayOf(outFile.absolutePath), arrayOf(mime), null)
+                    savedLabel = "Bộ sưu tập/$fileName"
+                } else {
+                    savedLabel = "Tải xuống/$fileName"
+                }
+            }
+            conn.disconnect()
+            onProgress(100)
+            Result.success(savedLabel)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     suspend fun fetchClipboard(bridgeUrl: String): List<ClipboardEntryItem> = withContext(Dispatchers.IO) {
         try {
@@ -216,24 +381,124 @@ object LanBridgeClient {
         }
     }
 
-    suspend fun sendRemoteControl(bridgeUrl: String, action: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    suspend fun fetchPcScreenBitmap(bridgeUrl: String, width: Int = 960, quality: Int = 52): Bitmap? =
+        withContext(Dispatchers.IO) {
+            try {
+                val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext null
+                val url = "$base/api/remote/screen?t=${URLEncoder.encode(token, "UTF-8")}&w=$width&q=$quality&ts=${System.currentTimeMillis()}"
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3000
+                    readTimeout = 5000
+                }
+                if (conn.responseCode !in 200..299) {
+                    conn.disconnect()
+                    return@withContext null
+                }
+                val bytes = conn.inputStream.use { it.readBytes() }
+                conn.disconnect()
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+    suspend fun sendRemoteInput(bridgeUrl: String, payload: JSONObject): Boolean = withContext(Dispatchers.IO) {
         try {
-            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext false to "Chưa ghép đôi máy tính"
-            val url = "$base/api/remote-control?t=${URLEncoder.encode(token, "UTF-8")}"
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext false
+            val url = "$base/api/remote/input?t=${URLEncoder.encode(token, "UTF-8")}"
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
+                connectTimeout = 2500
+                readTimeout = 3500
                 setRequestProperty("Content-Type", "application/json")
             }
-            conn.outputStream.use { it.write(JSONObject().put("action", action).toString().toByteArray(Charsets.UTF_8)) }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val ok = conn.responseCode in 200..299
+            conn.disconnect()
+            ok
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun sendRemotePower(bridgeUrl: String, action: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        postSimpleAction(bridgeUrl, "/api/remote/power", JSONObject().put("action", action))
+    }
+
+    suspend fun sendRemoteControl(bridgeUrl: String, action: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        postSimpleAction(bridgeUrl, "/api/remote-control", JSONObject().put("action", action))
+    }
+
+    suspend fun sendRemoteApp(bridgeUrl: String, action: String, target: String = ""): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        postSimpleAction(bridgeUrl, "/api/remote/app", JSONObject().put("action", action).put("target", target))
+    }
+
+    private fun postSimpleAction(bridgeUrl: String, route: String, body: JSONObject): Pair<Boolean, String> {
+        return try {
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return false to "Chưa kết nối máy tính"
+            val url = "$base$route?t=${URLEncoder.encode(token, "UTF-8")}"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 4000
+                readTimeout = 6000
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val resp = JSONObject(stream.bufferedReader().use { it.readText() })
             conn.disconnect()
-            resp.optBoolean("ok", false) to (resp.optString("message").ifBlank { resp.optString("error", "Done") })
+            resp.optBoolean("ok", false) to (resp.optString("message").ifBlank { resp.optString("error", "Đã thực hiện") })
         } catch (e: Exception) {
-            false to (e.message ?: "Network error")
+            false to (e.message ?: "Lỗi kết nối")
         }
+    }
+
+    /** Native Android Wake-on-LAN UDP Magic Packet sender (works even while the target PC is completely powered off). */
+    suspend fun sendWakeOnLan(macRaw: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val hex = macRaw.replace(Regex("[^0-9A-Fa-f]"), "").uppercase()
+        if (hex.length != 12) {
+            return@withContext false to "Địa chỉ MAC không hợp lệ (AA:BB:CC:DD:EE:FF)"
+        }
+        val macBytes = ByteArray(6) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+        val packetBytes = ByteArray(102)
+        for (i in 0 until 6) packetBytes[i] = 0xFF.toByte()
+        for (i in 0 until 16) {
+            System.arraycopy(macBytes, 0, packetBytes, 6 + i * 6, 6)
+        }
+
+        val targets = LinkedHashSet<InetAddress>()
+        try { targets.add(InetAddress.getByName("255.255.255.255")) } catch (_: Exception) {}
+        try {
+            val ifaces = NetworkInterface.getNetworkInterfaces()
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                val nif = ifaces.nextElement()
+                if (!nif.isUp || nif.isLoopback) continue
+                for (ia in nif.interfaceAddresses) {
+                    ia.broadcast?.let { targets.add(it) }
+                }
+            }
+        } catch (_: Exception) {}
+
+        var sent = false
+        val sock = DatagramSocket().apply { broadcast = true }
+        try {
+            for (addr in targets) {
+                for (port in intArrayOf(9, 7)) {
+                    try {
+                        sock.send(DatagramPacket(packetBytes, packetBytes.size, addr, port))
+                        sent = true
+                    } catch (_: Exception) {}
+                }
+            }
+        } finally {
+            sock.close()
+        }
+        val formatted = (0 until 6).joinToString(":") { hex.substring(it * 2, it * 2 + 2) }
+        if (sent) true to "Đã gửi lệnh bật máy (WOL) tới $formatted"
+        else false to "Không thể phát gói Wake-on-LAN qua WiFi"
     }
 
     fun resolveDisplayName(context: Context, uri: Uri): String {
@@ -246,7 +511,7 @@ object LanBridgeClient {
                 }
             }
         }
-        return uri.lastPathSegment?.substringAfterLast('/') ?: "shared_${System.currentTimeMillis()}.bin"
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "file_${System.currentTimeMillis()}.bin"
     }
 
     fun resolveFileSize(context: Context, uri: Uri): Long {
@@ -259,6 +524,7 @@ object LanBridgeClient {
         return -1L
     }
 
+    /** High-speed 512 KB chunked streaming upload from Android to PC. */
     suspend fun uploadUri(
         context: Context,
         bridgeUrl: String,
@@ -267,7 +533,7 @@ object LanBridgeClient {
         onProgress: (Int) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext Result.failure(IllegalArgumentException("Invalid URL"))
+            val (base, token, _) = parseEndpoint(bridgeUrl) ?: return@withContext Result.failure(IllegalArgumentException("Chưa kết nối máy tính"))
             val name = resolveDisplayName(context, uri)
             val totalSize = resolveFileSize(context, uri)
             val encodedName = URLEncoder.encode(name, "UTF-8")
@@ -281,25 +547,34 @@ object LanBridgeClient {
                 requestMethod = "PUT"
                 doOutput = true
                 connectTimeout = 8000
-                readTimeout = 60000
+                readTimeout = 90000
                 setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.0.0")
                 setRequestProperty("Content-Type", "application/octet-stream")
-                if (totalSize >= 0) setFixedLengthStreamingMode(totalSize) else setChunkedStreamingMode(65536)
+                if (totalSize >= 0) setFixedLengthStreamingMode(totalSize) else setChunkedStreamingMode(IO_BUFFER)
             }
 
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                BufferedOutputStream(conn.outputStream, 65536).use { out ->
-                    val buffer = ByteArray(65536)
-                    var sent = 0L
-                    var read: Int
-                    while (input.read(buffer).also { read = it } != -1) {
-                        out.write(buffer, 0, read)
-                        sent += read
-                        if (totalSize > 0) onProgress(((sent * 100) / totalSize).toInt().coerceIn(0, 100))
+            context.contentResolver.openInputStream(uri)?.use { rawIn ->
+                BufferedInputStream(rawIn, IO_BUFFER).use { input ->
+                    BufferedOutputStream(conn.outputStream, IO_BUFFER).use { out ->
+                        val buffer = ByteArray(IO_BUFFER)
+                        var sent = 0L
+                        var lastPct = -1
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            out.write(buffer, 0, read)
+                            sent += read
+                            if (totalSize > 0) {
+                                val pct = ((sent * 100) / totalSize).toInt().coerceIn(0, 100)
+                                if (pct != lastPct) {
+                                    lastPct = pct
+                                    onProgress(pct)
+                                }
+                            }
+                        }
+                        out.flush()
                     }
-                    out.flush()
                 }
-            } ?: return@withContext Result.failure(IllegalStateException("Cannot open stream"))
+            } ?: return@withContext Result.failure(IllegalStateException("Không đọc được dữ liệu tệp"))
 
             val code = conn.responseCode
             conn.disconnect()
@@ -313,26 +588,4 @@ object LanBridgeClient {
             Result.failure(ex)
         }
     }
-
-    suspend fun downloadToDownloads(context: Context, downloadUrl: String, fileName: String): Result<String> =
-        withContext(Dispatchers.IO) {
-            try {
-                val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 60000
-                }
-                val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "LEHA_AirLink")
-                dir.mkdirs()
-                val outFile = File(dir, fileName)
-                conn.inputStream.use { inp ->
-                    FileOutputStream(outFile).use { out ->
-                        inp.copyTo(out, 65536)
-                    }
-                }
-                conn.disconnect()
-                Result.success(outFile.absolutePath)
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
 }

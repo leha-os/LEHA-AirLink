@@ -30,7 +30,8 @@ from .discovery import PeerDiscovery
 from .events import EventBus
 from .fs_explorer import PCFileExplorer, PhoneExplorerHub
 from .mobile_server import MobileBridgeServer
-from .pro_tools import ClipboardSyncHub, capture_pc_screenshot
+from .phone_mirror import PhoneMirrorManager
+from .pro_tools import ClipboardSyncHub, capture_pc_screenshot, get_host_telemetry, normalize_mac, send_wol_magic_packet
 from .tunnel import RemoteTunnelManager
 from .protocol import CHUNK_SIZE
 from .transfer import TransferEngine
@@ -78,6 +79,7 @@ class LocalAPIServer:
         phone_hub: PhoneExplorerHub,
         clipboard_hub: ClipboardSyncHub,
         tunnel: RemoteTunnelManager,
+        mirror: PhoneMirrorManager,
         web_dir: Path,
         on_shutdown: Callable[[], None],
         on_focus_window: Optional[Callable[[], None]] = None,
@@ -92,6 +94,7 @@ class LocalAPIServer:
         self._phone_hub = phone_hub
         self._clipboard = clipboard_hub
         self._tunnel = tunnel
+        self._mirror = mirror
         self._web_dir = web_dir
         self._app_root = web_dir.parent
         self._on_shutdown = on_shutdown
@@ -222,6 +225,9 @@ class LocalAPIServer:
                             "phone_fs_devices": api._phone_hub.list_devices(),
                             "clipboard": api._clipboard.list_items(),
                             "tunnel": api._tunnel.get_state(),
+                            "mirror": api._mirror.get_state(),
+                            "telemetry": get_host_telemetry(),
+                            "wol_hosts": api._config.get("known_wol_hosts", []),
                             "shared_items": api.pop_pending_shared_items(),
                         },
                     )
@@ -292,6 +298,14 @@ class LocalAPIServer:
                     self.send_header("Cache-Control", "private, max-age=300")
                     self.end_headers()
                     self.wfile.write(raw)
+                    return
+
+                if path == "/api/remote/stats":
+                    self._send_json(200, {"ok": True, "telemetry": get_host_telemetry()})
+                    return
+
+                if path == "/api/mirror/state":
+                    self._send_json(200, api._mirror.get_state())
                     return
 
                 if path == "/api/diagnostics":
@@ -510,6 +524,100 @@ class LocalAPIServer:
 
                         threading.Thread(target=_pull_batch, daemon=True).start()
                         self._send_json(200, {"ok": True, "queued": len(rel_paths)})
+                        return
+
+                    if path == "/api/phone-fs/upload":
+                        pid = body.get("phone_id", "")
+                        tdir = body.get("target_dir", "")
+                        lpaths = body.get("paths") or []
+                        res = api._phone_hub.push_paths_to_phone(pid, tdir, lpaths)
+                        self._send_json(200 if res.get("ok") else 400, res)
+                        return
+
+                    if path == "/api/phone-fs/mkdir":
+                        res = api._phone_hub.create_folder_on_phone(
+                            body.get("phone_id", ""),
+                            body.get("parent_dir", ""),
+                            body.get("name", ""),
+                        )
+                        self._send_json(200 if res.get("ok") else 400, res)
+                        return
+
+                    if path == "/api/network/scan":
+                        peers = api._discovery.scan_subnet()
+                        agents = api._phone_hub.scan_subnet_for_agents()
+                        self._send_json(200, {"ok": True, "peers": peers, "phone_fs_devices": agents})
+                        return
+
+                    if path == "/api/wol/wake":
+                        ok, msg = send_wol_magic_packet(body.get("mac", ""), body.get("broadcast", ""))
+                        self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+                        return
+
+                    if path == "/api/wol/add":
+                        norm = normalize_mac(body.get("mac", ""))
+                        if not norm:
+                            self._send_json(400, {"ok": False, "error": "Địa chỉ MAC không hợp lệ."})
+                            return
+                        name = (body.get("name") or norm).strip()
+                        ip = (body.get("ip") or "").strip()
+                        hosts = [h for h in (api._config.get("known_wol_hosts", []) or []) if h.get("mac") != norm]
+                        hosts.insert(0, {"name": name, "ip": ip, "mac": norm})
+                        updated = api._config.update({"known_wol_hosts": hosts[:24]})
+                        api._bus.publish("config_updated", {"config": updated})
+                        self._send_json(200, {"ok": True, "wol_hosts": updated.get("known_wol_hosts", [])})
+                        return
+
+                    if path == "/api/wol/remove":
+                        norm = normalize_mac(body.get("mac", "")) or body.get("mac", "")
+                        hosts = [h for h in (api._config.get("known_wol_hosts", []) or []) if h.get("mac") != norm]
+                        updated = api._config.update({"known_wol_hosts": hosts})
+                        api._bus.publish("config_updated", {"config": updated})
+                        self._send_json(200, {"ok": True, "wol_hosts": updated.get("known_wol_hosts", [])})
+                        return
+
+                    if path == "/api/mirror/install":
+                        ok, msg = api._mirror.start_install_tools()
+                        self._send_json(200 if ok else 400, {"ok": ok, "message": msg, "mirror": api._mirror.get_state()})
+                        return
+
+                    if path == "/api/mirror/start":
+                        ok, msg = api._mirror.start_mirror(
+                            serial=body.get("serial", ""),
+                            turn_screen_off=bool(body.get("turn_screen_off", False)),
+                            stay_awake=bool(body.get("stay_awake", True)),
+                            max_size=int(body.get("max_size", 1280)),
+                        )
+                        self._send_json(200 if ok else 400, {"ok": ok, "message": msg, "mirror": api._mirror.get_state()})
+                        return
+
+                    if path == "/api/mirror/stop":
+                        api._mirror.stop_all_mirrors()
+                        self._send_json(200, {"ok": True, "mirror": api._mirror.get_state()})
+                        return
+
+                    if path == "/api/mirror/pair":
+                        ok, msg = api._mirror.pair_wireless(body.get("ip_port", ""), body.get("code", ""))
+                        self._send_json(200 if ok else 400, {"ok": ok, "message": msg, "mirror": api._mirror.get_state()})
+                        return
+
+                    if path == "/api/mirror/connect":
+                        ok, msg = api._mirror.connect_wireless(body.get("ip_port", ""))
+                        self._send_json(200 if ok else 400, {"ok": ok, "message": msg, "mirror": api._mirror.get_state()})
+                        return
+
+                    if path == "/api/mirror/wifi-switch":
+                        ok, msg = api._mirror.switch_usb_to_wifi(body.get("serial", ""))
+                        self._send_json(200 if ok else 400, {"ok": ok, "message": msg, "mirror": api._mirror.get_state()})
+                        return
+
+                    if path == "/api/mirror/control":
+                        ok, msg = api._mirror.send_phone_control(
+                            body.get("serial", ""),
+                            body.get("action", ""),
+                            body.get("text", ""),
+                        )
+                        self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
                         return
 
                     if path == "/api/phone-fs/probe-agent":

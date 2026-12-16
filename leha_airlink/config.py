@@ -37,7 +37,7 @@ class ConfigManager:
         "receive_dir": "",
         "media_sync_dir": "",
         "separate_mobile_media": False,
-        "duplicate_policy": "rename",  # rename | overwrite | skip
+        "duplicate_policy": "rename",
         "chat_lan_enabled": True,
         "chat_remote_enabled": False,
         "remote_relay_url": "",
@@ -48,12 +48,14 @@ class ConfigManager:
         "auto_accept_pin": False,
         "mobile_bridge_enabled": True,
         "pc_browse_enabled": True,
-        "pc_browse_scope": "full",  # full | shared_only
+        "pc_browse_scope": "full",
         "pc_shared_roots": [],
         "remote_control_enabled": True,
+        "remote_full_control": True,
         "clipboard_auto_sync": False,
-        "theme": "light",  # light | dark
+        "theme": "light",
         "manual_peers": [],
+        "known_wol_hosts": [],
     }
 
     def __init__(self, config_path: Path | None = None) -> None:

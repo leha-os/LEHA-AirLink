@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.LehaAirLink" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">#0D9488</item>
-        <item name="colorSecondary">#0284C7</item>
+    <style name="Theme.LehaAirLink" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">#4E9A8A</item>
+        <item name="colorSecondary">#4E9A8A</item>
+        <item name="android:statusBarColor">#FFFFFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowBackground">#F5F7F6</item>
     </style>
 
-    <style name="Theme.LehaAirLink.Dialog" parent="Theme.Material3.DayNight.Dialog">
-        <item name="colorPrimary">#0D9488</item>
-        <item name="colorSecondary">#0284C7</item>
+    <style name="Theme.LehaAirLink.Dialog" parent="Theme.Material3.Light.Dialog">
+        <item name="colorPrimary">#4E9A8A</item>
+        <item name="colorSecondary">#4E9A8A</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
     </style>
 </resources>

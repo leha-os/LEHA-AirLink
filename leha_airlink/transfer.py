@@ -19,6 +19,7 @@ from .protocol import (
     compute_pin_digest,
     recv_json_frame,
     send_json_frame,
+    tune_socket_for_speed,
     verify_pin_digest,
 )
 from .utils import resolve_destination_path
@@ -129,6 +130,7 @@ class TransferEngine:
                 break
 
     def _handle_client(self, conn: socket.socket, addr: Tuple[str, int]) -> None:
+        tune_socket_for_speed(conn)
         conn.settimeout(30.0)
         try:
             frame = recv_json_frame(conn)
@@ -368,6 +370,7 @@ class TransferEngine:
 
     def _send_worker(self, transfer_id: str, peer: Dict, manifest: List[Dict], total_size: int) -> None:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        tune_socket_for_speed(sock)
         sock.settimeout(95.0)
         try:
             sock.connect((peer["ip"], int(peer.get("port", PORT_TRANSFER_TCP))))

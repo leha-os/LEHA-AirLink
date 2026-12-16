@@ -18,8 +18,18 @@ from . import PORT_MOBILE_HTTP
 from .config import ConfigManager
 from .events import EventBus
 from .fs_explorer import PCFileExplorer, PhoneExplorerHub
-from .pro_tools import ClipboardSyncHub, execute_remote_pc_action
-from .protocol import CHUNK_SIZE
+from .pro_tools import (
+    ClipboardSyncHub,
+    capture_pc_screen_jpeg,
+    execute_remote_app,
+    execute_remote_input,
+    execute_remote_pc_action,
+    execute_remote_power,
+    get_host_telemetry,
+    get_local_mac,
+    send_wol_magic_packet,
+)
+from .protocol import CHUNK_SIZE, tune_socket_for_speed
 from .qrcode_svg import generate_qr_svg
 from .transfer import TransferEngine
 from .utils import get_local_ip, resolve_destination_path, sanitize_filename
@@ -86,6 +96,10 @@ class MobileBridgeServer:
 
         class BridgeHandler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+
+            def setup(self) -> None:
+                tune_socket_for_speed(self.request)
+                super().setup()
 
             def log_message(self, format: str, *args) -> None:
                 return
@@ -172,6 +186,8 @@ class MobileBridgeServer:
                             "pc_name": bridge._config.get("device_name", "LEHA Node"),
                             "mobile_enabled": bool(bridge._config.get("mobile_bridge_enabled", True)),
                             "pc_browse_enabled": bridge._pc_explorer.is_enabled(),
+                            "remote_full_control": bool(bridge._config.get("remote_full_control", True)),
+                            "mac": get_local_mac(),
                             "requires_token": True,
                         },
                     )
@@ -209,6 +225,8 @@ class MobileBridgeServer:
                             "ok": True,
                             "pc_name": bridge._config.get("device_name"),
                             "pc_browse_enabled": bridge._pc_explorer.is_enabled(),
+                            "remote_full_control": bool(bridge._config.get("remote_full_control", True)),
+                            "mac": get_local_mac(),
                             "files": bridge.get_staged_files(),
                         },
                     )
@@ -226,6 +244,32 @@ class MobileBridgeServer:
                     return
 
                 # --- Phone -> PC File Explorer Endpoints ---
+                if parsed.path == "/api/remote/screen":
+                    if not self._authorize(query):
+                        return
+                    if not bridge._config.get("remote_full_control", True):
+                        self._send_json(403, {"ok": False, "error": "Remote PC đang tắt."})
+                        return
+                    w = int((query.get("w") or ["1280"])[0])
+                    q = int((query.get("q") or ["58"])[0])
+                    jpg = capture_pc_screen_jpeg(max_width=w, quality=q)
+                    if not jpg:
+                        self._send_json(503, {"ok": False, "error": "Không chụp được màn hình PC."})
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Content-Length", str(len(jpg)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(jpg)
+                    return
+
+                if parsed.path == "/api/remote/stats":
+                    if not self._authorize(query):
+                        return
+                    self._send_json(200, {"ok": True, "stats": get_host_telemetry()})
+                    return
+
                 if parsed.path == "/api/clipboard":
                     if not self._authorize(query):
                         return
@@ -266,6 +310,17 @@ class MobileBridgeServer:
                     return
 
                 # --- PC -> Phone Browser Folder Bridge Command Long-Poll ---
+                if parsed.path == "/api/phone/pull-push":
+                    if not self._authorize(query):
+                        return
+                    cmd_id = (query.get("cmd_id") or [""])[0]
+                    item = bridge._phone_hub.get_pending_push(cmd_id)
+                    if not item or not os.path.isfile(item["abs_path"]):
+                        self._send_json(404, {"ok": False, "error": "Push file expired or missing."})
+                        return
+                    self._stream_file_with_range(Path(item["abs_path"]), inline=False)
+                    return
+
                 if parsed.path == "/api/phone/commands":
                     if not self._authorize(query):
                         return
@@ -446,6 +501,57 @@ class MobileBridgeServer:
                     self._send_json(200 if entry else 400, {"ok": bool(entry), "item": entry, "items": bridge._clipboard.list_items()})
                     return
 
+                if parsed.path == "/api/remote/input":
+                    if not self._authorize(query):
+                        return
+                    if not bridge._config.get("remote_full_control", True):
+                        self._send_json(403, {"ok": False, "error": "Remote PC đang tắt trên máy tính."})
+                        return
+                    body = self._read_json()
+                    ok, msg = execute_remote_input(body)
+                    self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+                    return
+
+                if parsed.path == "/api/remote/power":
+                    if not self._authorize(query):
+                        return
+                    if not bridge._config.get("remote_full_control", True):
+                        self._send_json(403, {"ok": False, "error": "Remote PC đang tắt trên máy tính."})
+                        return
+                    body = self._read_json()
+                    ok, msg = execute_remote_power(body.get("action", ""))
+                    self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+                    return
+
+                if parsed.path == "/api/remote/app":
+                    if not self._authorize(query):
+                        return
+                    if not bridge._config.get("remote_full_control", True):
+                        self._send_json(403, {"ok": False, "error": "Remote PC đang tắt trên máy tính."})
+                        return
+                    body = self._read_json()
+                    ok, msg = execute_remote_app(body.get("action", ""), body.get("target", ""))
+                    self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+                    return
+
+                if parsed.path == "/api/wol":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    ok, msg = send_wol_magic_packet(body.get("mac", ""), body.get("broadcast", ""))
+                    self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+                    return
+
+                if parsed.path == "/api/mobile/ack-download":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    fid = body.get("file_id", "")
+                    if fid:
+                        bridge.remove_staged_file(fid)
+                    self._send_json(200, {"ok": True})
+                    return
+
                 if parsed.path == "/api/remote-control":
                     if not self._authorize(query):
                         return
@@ -473,10 +579,34 @@ class MobileBridgeServer:
                             ip=self.client_address[0],
                             root_label=root_label,
                             entries=entries,
+                            writable=bool(body.get("writable", False)),
                         )
                         self._send_json(200, res)
                     except Exception as exc:
                         self._send_json(400, {"ok": False, "error": str(exc)})
+                    return
+
+                if parsed.path == "/api/phone/push-ack":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    bridge._phone_hub.ack_browser_push(
+                        body.get("cmd_id", ""),
+                        bool(body.get("ok", True)),
+                        body.get("detail", ""),
+                    )
+                    self._send_json(200, {"ok": True})
+                    return
+
+                if parsed.path == "/api/phone/register-agent":
+                    if not self._authorize(query):
+                        return
+                    body = self._read_json()
+                    pid = body.get("device_id") or f"android-{self.client_address[0]}"
+                    name = body.get("name") or f"Android ({self.client_address[0]})"
+                    port = int(body.get("port", 53413))
+                    bridge._phone_hub.register_native_agent(pid, name, self.client_address[0], port)
+                    self._send_json(200, {"ok": True, "device_id": pid})
                     return
 
                 if parsed.path == "/api/phone/unshare":

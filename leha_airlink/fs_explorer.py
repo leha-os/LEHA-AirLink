@@ -251,6 +251,7 @@ class PhoneExplorerHub:
         self._native_agents: Dict[str, Dict] = {}
         self._cmd_queues: Dict[str, queue.Queue] = {}
         self._pending_cmds: Dict[str, Dict] = {}
+        self._pending_pushes: Dict[str, Dict] = {}
         self._preview_dir = Path(tempfile.gettempdir()) / "leha_airlink_phone_previews"
         self._preview_dir.mkdir(parents=True, exist_ok=True)
 
@@ -262,6 +263,7 @@ class PhoneExplorerHub:
         ip: str,
         root_label: str,
         entries: List[Dict],
+        writable: bool = False,
     ) -> Dict:
         normalized: Dict[str, Dict] = {}
         for raw in entries:
@@ -284,6 +286,7 @@ class PhoneExplorerHub:
                 "name": device_name or f"Mobile ({ip})",
                 "ip": ip,
                 "root_label": root_label or "Thư mục điện thoại",
+                "writable": bool(writable),
                 "files": normalized,
                 "file_count": len(normalized),
                 "last_seen": time.time(),
@@ -492,6 +495,7 @@ class PhoneExplorerHub:
                         "name": dev["name"],
                         "ip": dev["ip"],
                         "root_label": dev["root_label"],
+                        "writable": bool(dev.get("writable", False)),
                         "file_count": dev["file_count"],
                     }
                 )
@@ -507,6 +511,7 @@ class PhoneExplorerHub:
                         "ip": ag["ip"],
                         "port": ag["port"],
                         "root_label": ag["root_label"],
+                        "writable": True,
                         "file_count": -1,
                     }
                 )
@@ -722,3 +727,270 @@ class PhoneExplorerHub:
                 return {"ok": True, "action": action, "saved_path": str(dest_path), "saved_dir": str(dest_path.parent), "transfer_id": tid}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
+
+    def get_pending_push(self, cmd_id: str) -> Optional[Dict]:
+        with self._lock:
+            item = self._pending_pushes.get(cmd_id)
+            return dict(item) if item else None
+
+    def ack_browser_push(self, cmd_id: str, ok: bool, detail: str = "") -> None:
+        with self._lock:
+            item = self._pending_pushes.pop(cmd_id, None)
+        if not item:
+            return
+        tid = item.get("transfer_id")
+        if tid:
+            self._transfer.update_transfer(
+                tid,
+                {
+                    "transferred_bytes": item["size"] if ok else 0,
+                    "progress": 100 if ok else 0,
+                    "status": "completed" if ok else "error",
+                    "error": "" if ok else (detail or "Phone rejected file write"),
+                },
+            )
+        if ok:
+            with self._lock:
+                dev = self._browser_devices.get(item["phone_id"])
+                if dev:
+                    target_dir = item.get("target_dir", "").strip("/")
+                    rel = f"{target_dir}/{item['name']}" if target_dir else item["name"]
+                    dev["files"][rel] = {
+                        "rel_path": rel,
+                        "name": item["name"],
+                        "size": item["size"],
+                        "mtime": time.time(),
+                        "category": classify_extension(item["name"]),
+                    }
+                    dev["file_count"] = len(dev["files"])
+            self._bus.publish("phone_fs_updated", {"devices": self.list_devices()})
+
+    def push_paths_to_phone(self, phone_id: str, target_dir: str, local_paths: List[str]) -> Dict:
+        """Push local PC files/folders directly into the currently browsed folder on the phone."""
+        with self._lock:
+            bdev = self._browser_devices.get(phone_id)
+            agent = self._native_agents.get(phone_id)
+
+        if not bdev and not agent:
+            return {"ok": False, "error": "Không tìm thấy thiết bị điện thoại đang chia sẻ bộ nhớ."}
+
+        # Expand selected paths into (abs_path, rel_subpath)
+        manifest: List[Tuple[Path, str]] = []
+        clean_base = (target_dir or "").replace("\\", "/").strip("/")
+        for raw in local_paths:
+            p = Path(raw)
+            if not p.exists():
+                continue
+            if p.is_file():
+                manifest.append((p, clean_base))
+            elif p.is_dir():
+                for dp, _, fns in os.walk(p):
+                    for fn in fns:
+                        fp = Path(dp) / fn
+                        try:
+                            rel_parent = (Path(p.name) / fp.parent.relative_to(p)).as_posix().strip(".")
+                            sub = f"{clean_base}/{rel_parent}".strip("/") if clean_base else rel_parent.strip("/")
+                            manifest.append((fp, sub))
+                        except OSError:
+                            continue
+
+        if not manifest:
+            return {"ok": False, "error": "Không có tệp hợp lệ để gửi sang điện thoại."}
+
+        if agent:
+            threading.Thread(
+                target=self._push_batch_to_agent,
+                args=(dict(agent), manifest),
+                daemon=True,
+            ).start()
+            return {"ok": True, "queued": len(manifest), "mode": "agent"}
+
+        # Browser Folder Bridge push
+        queued = 0
+        with self._lock:
+            q = self._cmd_queues.get(phone_id)
+        if not q:
+            return {"ok": False, "error": "Kênh điều khiển trình duyệt điện thoại đã đóng."}
+
+        for fp, sub_dir in manifest:
+            cmd_id = uuid.uuid4().hex[:12]
+            fsize = fp.stat().st_size
+            tid = uuid.uuid4().hex[:12]
+            self._transfer.register_transfer(
+                {
+                    "id": tid,
+                    "scope": "mobile",
+                    "direction": "send",
+                    "peer_name": bdev["name"],
+                    "peer_ip": bdev["ip"],
+                    "label": fp.name,
+                    "file_count": 1,
+                    "total_bytes": fsize,
+                    "transferred_bytes": 0,
+                    "speed_bps": 0,
+                    "progress": 0,
+                    "status": "active",
+                    "saved_path": str(fp),
+                    "saved_dir": str(fp.parent),
+                    "is_image": classify_extension(fp.name) == "image",
+                    "error": "",
+                    "created_at": time.time(),
+                }
+            )
+            with self._lock:
+                self._pending_pushes[cmd_id] = {
+                    "cmd_id": cmd_id,
+                    "phone_id": phone_id,
+                    "abs_path": str(fp),
+                    "name": fp.name,
+                    "size": fsize,
+                    "target_dir": sub_dir,
+                    "transfer_id": tid,
+                }
+            try:
+                q.put_nowait(
+                    {
+                        "cmd_id": cmd_id,
+                        "mode": "upload",
+                        "target_dir": sub_dir,
+                        "name": fp.name,
+                        "size": fsize,
+                    }
+                )
+                queued += 1
+            except queue.Full:
+                with self._lock:
+                    self._pending_pushes.pop(cmd_id, None)
+                self._transfer.update_transfer(tid, {"status": "error", "error": "Hàng đợi điện thoại đầy"})
+        return {"ok": queued > 0, "queued": queued, "mode": "browser", "writable": bool(bdev.get("writable", False))}
+
+    def _push_batch_to_agent(self, agent: Dict, manifest: List[Tuple[Path, str]]) -> None:
+        import http.client
+
+        for fp, sub_dir in manifest:
+            fsize = fp.stat().st_size
+            tid = uuid.uuid4().hex[:12]
+            started = time.time()
+            self._transfer.register_transfer(
+                {
+                    "id": tid,
+                    "scope": "mobile",
+                    "direction": "send",
+                    "peer_name": agent["name"],
+                    "peer_ip": agent["ip"],
+                    "label": fp.name,
+                    "file_count": 1,
+                    "total_bytes": fsize,
+                    "transferred_bytes": 0,
+                    "speed_bps": 0,
+                    "progress": 0,
+                    "status": "active",
+                    "saved_path": str(fp),
+                    "saved_dir": str(fp.parent),
+                    "is_image": classify_extension(fp.name) == "image",
+                    "error": "",
+                    "created_at": started,
+                }
+            )
+            conn = None
+            try:
+                qs = urllib.parse.urlencode({"dir": sub_dir, "name": fp.name})
+                conn = http.client.HTTPConnection(agent["ip"], int(agent["port"]), timeout=60)
+                conn.putrequest("PUT", f"/api/fs/upload?{qs}")
+                conn.putheader("Content-Type", "application/octet-stream")
+                conn.putheader("Content-Length", str(fsize))
+                conn.endheaders()
+
+                sent = 0
+                last_emit = 0.0
+                with open(fp, "rb") as src:
+                    while True:
+                        chunk = src.read(262144)
+                        if not chunk:
+                            break
+                        conn.send(chunk)
+                        sent += len(chunk)
+                        now = time.time()
+                        if now - last_emit >= 0.15:
+                            elapsed = max(0.05, now - started)
+                            pct = int((sent / fsize) * 100) if fsize else 100
+                            self._transfer.update_transfer(
+                                tid,
+                                {
+                                    "transferred_bytes": sent,
+                                    "speed_bps": int(sent / elapsed),
+                                    "progress": min(100, pct),
+                                },
+                            )
+                            last_emit = now
+
+                resp = conn.getresponse()
+                resp.read()
+                if 200 <= resp.status < 300:
+                    elapsed = max(0.05, time.time() - started)
+                    self._transfer.update_transfer(
+                        tid,
+                        {
+                            "transferred_bytes": fsize,
+                            "speed_bps": int(fsize / elapsed),
+                            "progress": 100,
+                            "status": "completed",
+                        },
+                    )
+                else:
+                    self._transfer.update_transfer(tid, {"status": "error", "error": f"HTTP {resp.status}"})
+            except Exception as exc:
+                self._transfer.update_transfer(tid, {"status": "error", "error": str(exc)})
+            finally:
+                if conn:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+
+    def create_folder_on_phone(self, phone_id: str, parent_dir: str, folder_name: str) -> Dict:
+        clean_name = sanitize_filename(folder_name)
+        with self._lock:
+            agent = self._native_agents.get(phone_id)
+        if not agent:
+            return {"ok": False, "error": "Tạo thư mục mới chỉ hỗ trợ khi kết nối qua ứng dụng Android (cổng 53413)."}
+        try:
+            qs = urllib.parse.urlencode({"dir": parent_dir, "name": clean_name})
+            req = urllib.request.Request(f"http://{agent['ip']}:{agent['port']}/api/fs/mkdir?{qs}", data=b"", method="POST")
+            with urllib.request.urlopen(req, timeout=6) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def scan_subnet_for_agents(self) -> List[Dict]:
+        """Actively scan the local /24 subnet on port 53413 to detect Android PhoneFileServer instances."""
+        from concurrent.futures import ThreadPoolExecutor
+        import socket as _sock
+        from .utils import get_local_ip
+
+        local_ip = get_local_ip()
+        parts = local_ip.split(".")
+        if len(parts) != 4 or local_ip.startswith("127."):
+            return self.list_devices()
+        prefix = f"{parts[0]}.{parts[1]}.{parts[2]}"
+        candidates = [f"{prefix}.{i}" for i in range(1, 255) if f"{prefix}.{i}" != local_ip]
+
+        def _check(ip: str) -> None:
+            s = _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM)
+            s.settimeout(0.35)
+            try:
+                if s.connect_ex((ip, PORT_PHONE_AGENT_HTTP)) == 0:
+                    s.close()
+                    self.probe_native_agent(ip, PORT_PHONE_AGENT_HTTP)
+                    return
+            except OSError:
+                pass
+            finally:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+
+        with ThreadPoolExecutor(max_workers=48) as ex:
+            list(ex.map(_check, candidates))
+        return self.list_devices()

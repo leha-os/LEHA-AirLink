@@ -9,7 +9,7 @@ if exist gradlew.bat (
     where gradle >nul 2>nul
     if %errorlevel% neq 0 (
         echo.
-        echo Gradle / Android SDK is not installed on this machine.
+        echo Gradle/Android SDK is not installed on this machine.
         echo Option 1: Open this android_app folder in Android Studio -> Build -> Build APK.
         echo Option 2: Push to a private GitHub repo to auto-build via .github/workflows/build-apk.yml.
         echo.

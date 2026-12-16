@@ -11,6 +11,7 @@ from . import PORT_DISCOVERY_UDP, PORT_TRANSFER_TCP, __version__
 from .config import ConfigManager
 from .events import EventBus
 from .protocol import PROTOCOL_SIGNATURE, recv_json_frame, send_json_frame
+from .pro_tools import get_local_mac, normalize_mac
 from .utils import get_local_ip
 
 
@@ -112,6 +113,7 @@ class PeerDiscovery:
                     "version": __version__,
                     "pin_required": bool(self._config.get("pair_pin")),
                     "chat_enabled": bool(self._config.get("chat_lan_enabled")),
+                    "mac": get_local_mac(),
                 }
                 self._send_udp_broadcast(json.dumps(packet, ensure_ascii=False).encode("utf-8"))
             except Exception:
@@ -158,6 +160,7 @@ class PeerDiscovery:
                         pin_required=bool(msg.get("pin_required", False)),
                         chat_enabled=bool(msg.get("chat_enabled", True)),
                         manual=False,
+                        mac=str(msg.get("mac", "")),
                     )
                 elif kind == "lan_group_msg" and self._on_group_chat:
                     msg["sender_ip"] = addr[0]
@@ -181,6 +184,7 @@ class PeerDiscovery:
         pin_required: bool,
         chat_enabled: bool,
         manual: bool,
+        mac: str = "",
     ) -> None:
         now = time.time()
         changed = False
@@ -196,6 +200,7 @@ class PeerDiscovery:
                 "pin_required": pin_required,
                 "chat_enabled": chat_enabled,
                 "manual": manual or (existing.get("manual", False) if existing else False),
+                "mac": normalize_mac(mac) or (existing.get("mac", "") if existing else ""),
                 "online": True,
                 "last_seen": now,
             }
@@ -209,6 +214,13 @@ class PeerDiscovery:
                 changed = True
             self._peers[device_id] = record
 
+        norm_mac = normalize_mac(mac)
+        if norm_mac:
+            hosts = list(self._config.get("known_wol_hosts", []) or [])
+            updated_hosts = [h for h in hosts if h.get("mac") != norm_mac]
+            updated_hosts.insert(0, {"name": name, "ip": ip, "mac": norm_mac})
+            if updated_hosts != hosts:
+                self._config.update({"known_wol_hosts": updated_hosts[:24]})
         if changed:
             self._bus.publish("peers_updated", {"peers": self.get_peers()})
 
@@ -272,3 +284,34 @@ class PeerDiscovery:
             return {"ok": False, "error": f"Unable to connect to {clean_ip}:{PORT_TRANSFER_TCP} ({exc})"}
         finally:
             sock.close()
+
+    def scan_subnet(self) -> List[Dict]:
+        """Actively probe the local /24 subnet on TCP 53411 for PCs even when UDP broadcast is filtered."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        local_ip = get_local_ip()
+        parts = local_ip.split(".")
+        if len(parts) != 4 or local_ip.startswith("127."):
+            return self.get_peers()
+        prefix = f"{parts[0]}.{parts[1]}.{parts[2]}"
+        candidates = [f"{prefix}.{i}" for i in range(1, 255) if f"{prefix}.{i}" != local_ip]
+
+        def _check(ip: str) -> None:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.settimeout(0.35)
+            try:
+                if sock.connect_ex((ip, PORT_TRANSFER_TCP)) == 0:
+                    sock.close()
+                    self.probe_ip(ip, persist=False)
+                    return
+            except OSError:
+                pass
+            finally:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+        with ThreadPoolExecutor(max_workers=48) as ex:
+            list(ex.map(_check, candidates))
+        return self.get_peers()

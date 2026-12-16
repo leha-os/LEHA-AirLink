@@ -1,4 +1,4 @@
-"""Wire framing and HMAC PIN authentication primitives for LEHA-LINK/1.0."""
+"""Wire framing, socket throughput tuning, and HMAC PIN authentication primitives."""
 
 import hashlib
 import hmac
@@ -8,7 +8,21 @@ import struct
 from typing import Any, Dict, Optional
 
 PROTOCOL_SIGNATURE = "LEHA-LINK/1.0"
-CHUNK_SIZE = 256 * 1024  # 256 KB streaming frames
+CHUNK_SIZE = 1024 * 1024  # 1 MB high-throughput streaming frames
+SOCKET_BUF_SIZE = 4 * 1024 * 1024  # 4 MB TCP send/receive window
+
+
+def tune_socket_for_speed(sock: socket.socket) -> None:
+    """Enable TCP_NODELAY and enlarge kernel send/receive buffers for LAN saturation."""
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    for opt in (socket.SO_SNDBUF, socket.SO_RCVBUF):
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, opt, SOCKET_BUF_SIZE)
+        except OSError:
+            pass
 
 
 def compute_pin_digest(pin: str, salt: str = "leha-airlink-auth-v1") -> str:

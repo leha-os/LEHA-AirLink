@@ -6,7 +6,6 @@
   <title>LEHA AirLink v1.0.0</title>
   <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico?v=1" />
   <link rel="icon" type="image/png" sizes="512x512" href="/logo.png?v=1" />
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -50,9 +49,14 @@
           <span id="navPhoneFsBadge" class="nav-badge accent hidden">0</span>
         </button>
 
+        <button class="nav-item" data-view="mirror">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M10.5 18h3M4 8v8M20 8v8" stroke-linecap="round"/></svg>
+          <span>Điều khiển ĐT</span>
+        </button>
+
         <button class="nav-item" data-view="tools">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          <span>Tiện ích Pro</span>
+          <span>Remote &amp; WOL</span>
         </button>
 
         <button class="nav-item" data-view="chat">
@@ -97,7 +101,7 @@
         <header class="view-head">
           <div>
             <h1>Truyền tải nội bộ LAN</h1>
-            <p>Phát hiện máy tính trong cùng WiFi/LAN và gửi trực tiếp tệp hoặc thư mục ở tốc độ tối đa.</p>
+            <p>Truyền tệp và thư mục trực tiếp qua mạng nội bộ.</p>
           </div>
           <div class="head-actions">
             <button id="troubleshootBtn" class="btn btn-ghost btn-sm">Không thấy thiết bị?</button>
@@ -121,7 +125,7 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </div>
               <div class="drop-title">Thả tệp hoặc thư mục vào vùng này</div>
-              <div class="drop-hint">Hoặc copy tệp trong Explorer rồi bấm <strong>Ctrl+V</strong> · Hỗ trợ truyền luồng tệp lớn hàng chục GB</div>
+              <div class="drop-hint">Hỗ trợ kéo thả hoặc dán bằng Ctrl+V</div>
             </div>
 
             <div id="lanQueueChips" class="chip-grid"></div>
@@ -138,8 +142,11 @@
           <!-- Right: Live Peer Radar -->
           <div class="panel radar-panel">
             <div class="panel-head">
-              <span class="kicker">RADAR THIẾT BỊ</span>
-              <span class="radar-chip"><span class="radar-ping"></span>UDP 53410</span>
+              <span class="kicker">RADAR THIẾT BỊ (PC &amp; ĐT)</span>
+              <div class="btn-row">
+                <button id="lanScanSubnetBtn" class="btn btn-soft btn-sm">Quét nhanh WiFi</button>
+                <span class="radar-chip"><span class="radar-ping"></span>53410</span>
+              </div>
             </div>
 
             <div id="lanPeerList" class="peer-stack"></div>
@@ -166,7 +173,7 @@
         <header class="view-head">
           <div>
             <h1>Cầu nối Di động (QR Bridge)</h1>
-            <p>Trao đổi ảnh, video gốc và tài liệu giữa máy tính với iPhone/Android ngay trên trình duyệt, không cần cài ứng dụng.</p>
+            <p>Liên kết thiết bị di động qua mã QR và đường hầm HTTPS.</p>
           </div>
           <div class="head-actions">
             <label class="switch-inline">
@@ -197,9 +204,9 @@
             <div class="qr-center">
               <div id="mobileQrBox" class="qr-canvas"></div>
               <div class="qr-steps">
-                <div class="step-pill"><strong>1.</strong> Điện thoại vào cùng WiFi với máy tính</div>
-                <div class="step-pill"><strong>2.</strong> Quét QR bằng Camera (iOS) hoặc Zalo/Lens</div>
-                <div class="step-pill"><strong>3.</strong> Gửi ảnh/video, duyệt PC &amp; đồng bộ Clipboard</div>
+                <div class="step-pill">Kết nối cùng mạng WiFi để đạt tốc độ nội bộ</div>
+                <div class="step-pill">Quét mã bằng ứng dụng LEHA AirLink hoặc Camera</div>
+                <div class="step-pill">Tự động nhận tệp và đồng bộ Clipboard</div>
               </div>
             </div>
 
@@ -212,8 +219,8 @@
             <div class="tunnel-box">
               <div class="row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
                 <div>
-                  <div class="row-title">🌐 Gửi &amp; Duyệt từ xa qua Internet (4G/5G)</div>
-                  <div id="tunnelStatusText" class="row-sub">Bật để tạo link HTTPS &amp; QR từ xa không cần chung WiFi</div>
+                  <div class="row-title">Truy cập từ xa qua Internet</div>
+                  <div id="tunnelStatusText" class="row-sub">Tạo liên kết HTTPS và mã QR truy cập ngoài mạng LAN</div>
                 </div>
                 <label class="switch">
                   <input type="checkbox" id="remoteTunnelToggle" />
@@ -226,7 +233,7 @@
                   <div id="remoteTunnelQrBox" class="qr-canvas" style="width:136px;height:136px;"></div>
                   <div style="flex:1;display:flex;flex-direction:column;gap:8px;min-width:0;">
                     <span class="pill-ok" style="align-self:flex-start;">HTTPS Mã hóa đầu cuối</span>
-                    <div class="row-sub">Quét mã QR này bằng điện thoại dùng 4G/5G ở bất kỳ đâu để kết nối thẳng về máy tính.</div>
+                    <div class="row-sub">Liên kết HTTPS đang hoạt động cho kết nối ngoài mạng nội bộ.</div>
                     <div class="url-bar">
                       <input id="remoteTunnelUrlInput" type="text" readonly />
                       <button id="copyTunnelUrlBtn" class="btn btn-primary btn-sm">Chép link</button>
@@ -248,7 +255,7 @@
               <div class="panel-head">
                 <span class="kicker">KHO TẢI VỀ CHO ĐIỆN THOẠI</span>
                 <div class="btn-row">
-                  <button id="mobileScreenshotBtn" class="btn btn-soft btn-sm" title="Chụp màn hình PC và để sẵn cho điện thoại tải">📸 Chụp màn hình</button>
+                  <button id="mobileScreenshotBtn" class="btn btn-soft btn-sm" title="Chụp màn hình PC và để sẵn cho điện thoại tải">Chụp màn hình</button>
                   <button id="mobilePickFilesBtn" class="btn btn-outline btn-sm">+ Thêm tệp</button>
                   <button id="mobilePickFolderBtn" class="btn btn-outline btn-sm">+ Thêm thư mục</button>
                 </div>
@@ -298,16 +305,17 @@
       <section id="view-phone-fs" class="view">
         <header class="view-head">
           <div>
-            <h1>Duyệt thư mục &amp; tệp trên Điện thoại</h1>
-            <p>Mở cây thư mục của điện thoại ngay trên máy tính, xem ảnh/video trực tiếp và tải về tệp bất kỳ theo nhu cầu.</p>
+            <h1>Duyệt &amp; Chép tệp 2 chiều trên Điện thoại</h1>
+            <p>Quản lý, xem trước và trao đổi tệp trực tiếp với bộ nhớ điện thoại.</p>
           </div>
           <div class="head-actions">
+            <button id="phoneFsScanBtn" class="btn btn-soft btn-sm">Quét nhanh ĐT</button>
             <button id="phoneFsRefreshBtn" class="btn btn-outline btn-sm">Làm mới</button>
             <button id="phoneFsOpenRecvBtn" class="btn btn-outline btn-sm">Mở thư mục lưu</button>
           </div>
         </header>
 
-        <div class="panel">
+        <div id="phoneFsDropWrap" class="panel">
           <div class="explorer-topbar">
             <div id="phoneFsDeviceBar" class="device-tabs"></div>
             <div class="agent-connect">
@@ -320,11 +328,122 @@
             <div id="phoneFsCrumbs" class="crumbs-bar"></div>
             <div class="explorer-tools">
               <input id="phoneFsSearch" type="text" class="input-ctl" placeholder="Tìm tệp trong thư mục đang mở..." />
-              <button id="phoneFsDownloadFolderBtn" class="btn btn-primary btn-sm">Tải tất cả tệp trong mục này</button>
+              <button id="phoneFsUploadBtn" class="btn btn-primary btn-sm">+ Gửi tệp vào ĐT</button>
+              <button id="phoneFsMkdirBtn" class="btn btn-outline btn-sm">+ Thư mục mới</button>
+              <button id="phoneFsDownloadFolderBtn" class="btn btn-soft btn-sm">Tải mục này về PC</button>
             </div>
+            <div class="drop-inline-hint">Kéo thả tệp vào danh sách bên dưới để chép trực tiếp vào thư mục hiện tại.</div>
           </div>
 
           <div id="phoneFsList" class="explorer-list"></div>
+        </div>
+      </section>
+
+
+      <!-- VIEW 2C: DIRECT PHONE SCREEN MIRROR & CONTROL ON PC -->
+      <section id="view-mirror" class="view">
+        <header class="view-head">
+          <div>
+            <h1>Điều khiển màn hình Điện thoại trên PC</h1>
+            <p>Phản chiếu và thao tác trực tiếp màn hình Android trên máy tính.</p>
+          </div>
+          <div class="head-actions">
+            <button id="mirrorRefreshBtn" class="btn btn-outline btn-sm">Quét lại thiết bị</button>
+            <button id="mirrorStopAllBtn" class="btn btn-ghost btn-sm">Đóng cửa sổ chiếu</button>
+          </div>
+        </header>
+
+        <div class="bento-lan">
+          <!-- Left: Engine Setup, Device List & Mirror Options -->
+          <div class="panel">
+            <div class="panel-head">
+              <span class="kicker">THIẾT BỊ ANDROID ĐÃ KẾT NỐI (ADB)</span>
+              <span id="mirrorEngineBadge" class="pill-muted">Đang kiểm tra...</span>
+            </div>
+
+            <div id="mirrorInstallBanner" class="tunnel-box hidden" style="margin-bottom:12px;">
+              <div class="row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+                <div>
+                  <div class="row-title">Công cụ phản chiếu &amp; điều khiển (scrcpy+ADB)</div>
+                  <div id="mirrorInstallSub" class="row-sub">Tải bộ công cụ phản chiếu scrcpy và ADB.</div>
+                </div>
+                <button id="mirrorInstallBtn" class="btn btn-primary btn-sm">Cài đặt (1 chạm)</button>
+              </div>
+            </div>
+
+            <div id="mirrorDevicesList" class="peer-stack" style="max-height:240px;"></div>
+
+            <div class="opt-row">
+              <div>
+                <div class="row-title">Tắt màn hình điện thoại khi điều khiển</div>
+                <div class="row-sub">Tiết kiệm pin và đảm bảo riêng tư trên điện thoại</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="mirrorScreenOff" /><span class="slider"></span></label>
+            </div>
+            <div class="opt-row">
+              <div>
+                <div class="row-title">Giữ điện thoại luôn sáng/không khóa</div>
+                <div class="row-sub">Tránh tắt kết nối khi đang thao tác lâu</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="mirrorStayAwake" checked /><span class="slider"></span></label>
+            </div>
+            <div class="opt-row">
+              <div>
+                <div class="row-title">Độ phân giải phản chiếu tối đa</div>
+                <div class="row-sub">1280px cho độ trễ thấp nhất khi điều khiển qua WiFi</div>
+              </div>
+              <select id="mirrorMaxSize" class="input-ctl" style="width:130px;flex:none;">
+                <option value="1024">1024px (Siêu mượt)</option>
+                <option value="1280" selected>1280px (Cân bằng)</option>
+                <option value="1920">1920px (Full HD)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Right: Wireless Debugging Pairing & Direct Hardware Control Pad -->
+          <div class="mobile-right-col">
+            <div class="panel">
+              <div class="panel-head">
+                <span class="kicker">KẾT NỐI KHÔNG DÂY QUA WIFI (ANDROID 11+)</span>
+              </div>
+              <div class="row-sub" style="margin-bottom:10px;">
+                Gỡ lỗi không dây (Android 11 trở lên)
+              </div>
+              <div class="field-block">
+                <span>Ghép đôi thiết bị mới</span>
+                <div class="ip-connect-bar">
+                  <input id="mirrorPairEp" type="text" placeholder="IP:Port ghép đôi (vd 192.168.0.105:37211)" />
+                  <input id="mirrorPairCode" type="text" placeholder="Mã 6 số" style="max-width:110px;" />
+                  <button id="mirrorPairBtn" class="btn btn-outline btn-sm">Ghép đôi</button>
+                </div>
+              </div>
+              <div class="field-block" style="margin-bottom:0;">
+                <span>Kết nối địa chỉ IP:Cổng</span>
+                <div class="ip-connect-bar">
+                  <input id="mirrorConnEp" type="text" placeholder="IP:Port kết nối (vd 192.168.0.105:41523)" />
+                  <button id="mirrorConnBtn" class="btn btn-primary btn-sm">Kết nối WiFi</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <span class="kicker">PHÍM ĐIỀU KHIỂN NHANH ĐIỆN THOẠI</span>
+              </div>
+              <div class="mirror-pad-grid">
+                <button class="btn btn-outline btn-sm" data-mkey="back">Quay lại</button>
+                <button class="btn btn-primary btn-sm" data-mkey="home">Trang chủ</button>
+                <button class="btn btn-outline btn-sm" data-mkey="recents">Đa nhiệm</button>
+                <button class="btn btn-outline btn-sm" data-mkey="vol_down">Âm lượng -</button>
+                <button class="btn btn-outline btn-sm" data-mkey="vol_up">Âm lượng +</button>
+                <button class="btn btn-soft btn-sm" data-mkey="power">Nguồn/Khóa</button>
+              </div>
+              <form id="mirrorTextForm" class="ip-connect-bar" style="margin-top:10px;">
+                <input id="mirrorTextInput" type="text" placeholder="Nhập văn bản gửi sang điện thoại..." />
+                <button type="submit" class="btn btn-outline btn-sm">Gửi chữ</button>
+              </form>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -333,7 +452,7 @@
         <header class="view-head">
           <div>
             <h1>Nhắn tin nội bộ &amp; Mã hóa từ xa</h1>
-            <p>Trao đổi nhanh đường dẫn, văn bản trong mạng LAN hoặc qua phòng mã hóa AES-256-GCM.</p>
+            <p>Nhắn tin trực tiếp trong mạng nội bộ hoặc kênh mã hóa đầu cuối.</p>
           </div>
           <div class="segmented" role="tablist">
             <button class="seg-btn active" data-chat-mode="lan">Mạng LAN</button>
@@ -378,7 +497,7 @@
               </div>
 
               <div class="e2ee-note">
-                Nội dung được mã hóa AES-256-GCM tại thiết bị bằng khóa PBKDF2 trước khi gửi đi. Đi kèm <code>relay_server.py</code> để tự dựng máy chủ riêng.
+                Mã hóa đầu cuối AES-256-GCM bằng khóa phòng PBKDF2.
               </div>
               <div id="chatRemoteList" class="channel-stack"></div>
             </div>
@@ -408,11 +527,11 @@
       <section id="view-tools" class="view">
         <header class="view-head">
           <div>
-            <h1>Tiện ích Pro (Clipboard 2 chiều &amp; Điều khiển)</h1>
-            <p>Đồng bộ văn bản, đường dẫn, mã OTP tức thì giữa Máy tính và Điện thoại; chụp màn hình nhanh &amp; quản lý điều khiển từ xa.</p>
+            <h1>Tiện ích &amp; Remote PC</h1>
+            <p>Clipboard hai chiều, Remote PC toàn quyền và Wake-on-LAN.</p>
           </div>
           <div class="head-actions">
-            <button id="toolsScreenshotBtn" class="btn btn-primary btn-sm">📸 Chụp màn hình gửi ĐT</button>
+            <button id="toolsScreenshotBtn" class="btn btn-primary btn-sm">Chụp màn hình gửi ĐT</button>
           </div>
         </header>
 
@@ -430,7 +549,7 @@
             <div class="opt-row" style="border-top:none;padding-top:0;margin-bottom:10px;">
               <div>
                 <div class="row-title">Tự động đẩy khi bấm Ctrl+C trên máy tính</div>
-                <div class="row-sub">Mọi đoạn văn bản hoặc link bạn copy trên PC sẽ tự động hiện sang điện thoại</div>
+                <div class="row-sub">Tự động đồng bộ nội dung khi sao chép trên máy tính</div>
               </div>
               <label class="switch"><input type="checkbox" id="cfgClipAutoSync" /><span class="slider"></span></label>
             </div>
@@ -452,7 +571,7 @@
               <div class="opt-row" style="border-top:none;padding-top:0;">
                 <div>
                   <div class="row-title">Cho phép điện thoại điều khiển Media &amp; Khóa màn hình</div>
-                  <div class="row-sub">Bật tab Tiện ích trên điện thoại để Khóa màn hình PC, Tăng/Giảm âm lượng, Phát/Tạm dừng nhạc</div>
+                  <div class="row-sub">Cho phép điều khiển chuột, bàn phím, màn hình và nguồn máy tính</div>
                 </div>
                 <label class="switch"><input type="checkbox" id="cfgRemoteControl" checked /><span class="slider"></span></label>
               </div>
@@ -460,12 +579,22 @@
 
             <div class="panel">
               <div class="panel-head">
-                <span class="kicker">ĐÓNG GÓI BẢN CÀI ĐẶT ĐỘC LẬP (.EXE &amp; .APK)</span>
+                <span class="kicker">WAKE-ON-LAN (BẬT MÁY TỪ XA)</span>
+                <span id="hostMacPill" class="pill-muted">MAC: --</span>
               </div>
-              <div class="prose" style="font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:8px;">
-                <div>• <strong>Xuất file Windows <code>LEHA_AirLink.exe</code> (1 file duy nhất có icon):</strong> Chạy tệp <code>BUILD_WINDOWS_EXE.bat</code> trong thư mục phần mềm.</div>
-                <div>• <strong>Xuất file Android <code>LEHA_AirLink.apk</code> (Jetpack Compose Material 3):</strong> Mở thư mục <code>android_app/</code> bằng Android Studio hoặc đẩy lên GitHub để tự động build bằng workflow <code>.github/workflows/build-release.yml</code>.</div>
+              <div class="opt-row" style="border-top:none;padding-top:0;margin-bottom:10px;">
+                <div>
+                  <div class="row-title">Remote PC toàn quyền (Chuột, Phím, Màn hình, Nguồn)</div>
+                  <div class="row-sub">Cho phép điện thoại xem màn hình PC, di chuột, nhập phím và tắt/ngủ máy</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="cfgRemoteFullControl" checked /><span class="slider"></span></label>
               </div>
+              <form id="wolAddForm" class="ip-connect-bar" style="margin-bottom:10px;">
+                <input id="wolNameInput" type="text" placeholder="Tên máy" style="max-width:120px;" />
+                <input id="wolMacInput" type="text" placeholder="Địa chỉ MAC (AA:BB:CC:DD:EE:FF)" />
+                <button type="submit" class="btn btn-outline btn-sm">Lưu</button>
+              </form>
+              <div id="wolHostsList" class="transfer-stack"></div>
             </div>
           </div>
         </div>
@@ -476,7 +605,7 @@
         <header class="view-head">
           <div>
             <h1>Tiến trình &amp; Lịch sử truyền tải</h1>
-            <p>Theo dõi tập trung mọi lượt gửi và nhận từ cả máy tính LAN lẫn thiết bị di động.</p>
+            <p>Lịch sử truyền tải dữ liệu LAN và thiết bị di động.</p>
           </div>
           <div class="head-actions">
             <button id="actOpenRecvBtn" class="btn btn-outline btn-sm">Mở thư mục nhận</button>
@@ -494,9 +623,9 @@
         <header class="view-head">
           <div>
             <h1>Thiết lập hệ thống</h1>
-            <p>Mọi tùy chỉnh được lưu tự động xuống cấu hình cục bộ ngay khi thay đổi.</p>
+            <p>Quản lý định danh thiết bị, thư mục lưu trữ và quyền truy cập.</p>
           </div>
-          <span id="saveStatePill" class="pill-teal">✓ Tự động đồng bộ</span>
+          <span id="saveStatePill" class="pill-teal">Đã lưu</span>
         </header>
 
         <div class="settings-grid">
@@ -679,9 +808,9 @@
       </div>
       <div class="dialog-body prose">
         <ol>
-          <li>Kiểm tra cả hai thiết bị đã kết nối vào <strong>cùng một mạng WiFi/LAN</strong> và đều mở <strong>LEHA AirLink</strong>.</li>
-          <li>Vào mục <strong>Thiết lập → Cấp phép Tường lửa</strong> trên cả hai máy Windows để mở cổng UDP 53410 và TCP 53411.</li>
-          <li>Nếu router bật chế độ cô lập thiết bị (AP Isolation), nhập trực tiếp IP máy đích vào ô <strong>Kết nối thủ công qua IP</strong>.</li>
+          <li>Kiểm tra các thiết bị đang dùng chung mạng WiFi/LAN.</li>
+          <li>Mở <strong>Thiết lập → Cấp phép Tường lửa</strong> để mở cổng UDP 53410, TCP 53411 và 53412.</li>
+          <li>Nếu mạng bật AP Isolation, kết nối trực tiếp qua địa chỉ IP thiết bị.</li>
         </ol>
       </div>
       <div class="dialog-foot">
@@ -705,7 +834,7 @@
             <div class="muted">Phiên bản 1.0.0 · Phần mềm cá nhân</div>
           </div>
         </div>
-        <p>Giải pháp truyền tải dữ liệu nội bộ tốc độ cao, cầu nối QR cho điện thoại không cần cài ứng dụng và hệ thống nhắn tin LAN/E2EE.</p>
+        <p>Phần mềm truyền tải dữ liệu mạng nội bộ, quản lý tệp di động và điều khiển từ xa.</p>
         <div class="license-card">
           <div><strong>Chủ sở hữu:</strong> LEHA</div>
           <div><strong>Giấy phép:</strong> MIT License</div>

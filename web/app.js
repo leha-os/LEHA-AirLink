@@ -38,6 +38,10 @@
     phoneFsEntries: [],
     clipboardItems: [],
     tunnel: { status: "stopped", active: false, url: "", qr_svg: "", error: "" },
+    mirror: { ready: false, install_status: "idle", install_error: "", devices: [], active_mirrors: [] },
+    activeMirrorSerial: "",
+    telemetry: {},
+    wolHosts: [],
     previewTarget: null,
     pendingOfferId: null,
   };
@@ -183,6 +187,7 @@
     document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
     if (name === "settings") refreshDiagnostics();
+    if (name === "mirror") refreshMirrorState();
   }
 
   function applyTheme(theme) {
@@ -197,7 +202,7 @@
     if (res.ok && res.config) {
       state.config = res.config;
       syncConfigUI();
-      $("saveStatePill").textContent = "✓ Đã lưu cấu hình";
+      $("saveStatePill").textContent = "Đã lưu";
     }
   }
 
@@ -227,6 +232,7 @@
     $("mobileBridgeToggle").checked = Boolean(c.mobile_bridge_enabled);
     $("cfgClipAutoSync").checked = Boolean(c.clipboard_auto_sync);
     $("cfgRemoteControl").checked = c.remote_control_enabled !== false;
+    $("cfgRemoteFullControl").checked = c.remote_full_control !== false;
     $("mobilePcBrowseToggle").checked = c.pc_browse_enabled !== false;
     $("cfgPcBrowseEnabled").checked = c.pc_browse_enabled !== false;
     document.querySelectorAll('input[name="pcBrowseScope"]').forEach((r) => {
@@ -245,13 +251,13 @@
     const d = state.diagnostics || {};
     const fwOpen = Boolean(d.firewall_open);
     $("fwStateLabel").textContent = fwOpen
-      ? "✓ Đã cấp phép tường lửa cho LEHA AirLink"
+      ? "Đã cấp phép tường lửa Windows"
       : "Chưa phát hiện rule tường lửa Windows";
 
     const shareInstalled = Boolean(d.windows_share_installed);
     $("cfgWinShareMenu").checked = shareInstalled;
     $("winShareStatusSub").textContent = shareInstalled
-      ? "✓ Đã gắn vào chuột phải Explorer & mục Send to (Gửi tới)"
+      ? "Đã tích hợp menu chuột phải Explorer"
       : "Bật để chuột phải tệp/thư mục bất kỳ → Gửi nhanh qua LEHA AirLink";
 
     const rows = [
@@ -288,33 +294,76 @@
     renderDiagnostics();
   }
 
+  function getUnifiedRadarDevices() {
+    const pcs = (state.peers || []).map((p) => ({
+      id: p.device_id,
+      kind: "pc",
+      name: p.name,
+      ip: p.ip,
+      os: p.os || "PC",
+      online: Boolean(p.online),
+      pin_required: Boolean(p.pin_required),
+    }));
+
+    const phoneMap = new Map();
+    (state.phoneFsDevices || []).forEach((d) => {
+      phoneMap.set(d.ip || d.id, {
+        id: `phonefs:${d.id}`,
+        phoneFsId: d.id,
+        kind: "phone_fs",
+        name: d.name || `Điện thoại (${d.ip})`,
+        ip: d.ip || "",
+        os: d.kind === "agent" ? "Android App" : "Di động (QR)",
+        online: true,
+        pin_required: false,
+      });
+    });
+    (state.mobile?.phones || []).forEach((p) => {
+      if (!phoneMap.has(p.ip)) {
+        phoneMap.set(p.ip, {
+          id: `phoneqr:${p.ip}`,
+          kind: "phone_qr",
+          name: `${p.device_type || "Điện thoại"} (${p.ip})`,
+          ip: p.ip,
+          os: "Di động (QR)",
+          online: true,
+          pin_required: false,
+        });
+      }
+    });
+
+    return [...pcs, ...Array.from(phoneMap.values())];
+  }
+
   function renderPeers() {
-    const online = state.peers.filter((p) => p.online);
+    const unified = getUnifiedRadarDevices();
+    const onlineCount = unified.filter((d) => d.online).length;
     const badge = $("navPeerBadge");
-    badge.textContent = String(online.length);
-    badge.classList.toggle("hidden", online.length === 0);
+    badge.textContent = String(onlineCount);
+    badge.classList.toggle("hidden", onlineCount === 0);
 
     const list = $("lanPeerList");
-    if (state.peers.length === 0) {
+    if (unified.length === 0) {
       list.innerHTML = `
         <div class="empty-box">
           <div class="spinner"></div>
-          <div><strong>Đang quét thiết bị cùng mạng LAN...</strong></div>
-          <div>Mở LEHA AirLink trên máy tính khác cùng WiFi hoặc thêm thủ công theo IP bên dưới.</div>
+          <div><strong>Đang quét máy tính &amp; điện thoại cùng WiFi...</strong></div>
+          <div>Đảm bảo các thiết bị cùng mạng nội bộ hoặc kết nối qua IP.</div>
         </div>`;
     } else {
-      list.innerHTML = state.peers
-        .map((p) => {
-          const sel = p.device_id === state.selectedPeerId ? "selected" : "";
-          const pin = p.pin_required ? '<span class="pill-muted">PIN</span>' : "";
-          const st = p.online ? '<span class="pill-ok">Online</span>' : '<span class="pill-muted">Offline</span>';
+      list.innerHTML = unified
+        .map((d) => {
+          const sel = d.id === state.selectedPeerId ? "selected" : "";
+          const pin = d.pin_required ? '<span class="pill-muted">PIN</span>' : "";
+          const kindTag = d.kind === "pc" ? '<span class="pill-muted">PC</span>' : '<span class="pill-teal">ĐT</span>';
+          const st = d.online ? '<span class="pill-ok">Online</span>' : '<span class="pill-muted">Offline</span>';
           return `
-            <div class="peer-card ${sel}" data-peer-id="${esc(p.device_id)}">
+            <div class="peer-card ${sel}" data-peer-id="${esc(d.id)}">
               <div>
-                <div class="peer-name">${esc(p.name)}</div>
-                <div class="peer-ip">${esc(p.ip)} · ${esc(p.os || "PC")}</div>
+                <div class="peer-name">${esc(d.name)}</div>
+                <div class="peer-ip">${esc(d.ip)} · ${esc(d.os)}</div>
               </div>
-              <div class="btn-row">${pin}${st}</div>
+              <div class="btn-row">${kindTag}${pin}${st}</div>
             </div>`;
         })
         .join("");
@@ -352,19 +401,19 @@
 
   function updateSendButton() {
     const btn = $("lanSendBtn");
-    const peer = state.peers.find((p) => p.device_id === state.selectedPeerId);
-    if (!peer) {
+    const target = getUnifiedRadarDevices().find((d) => d.id === state.selectedPeerId);
+    if (!target) {
       btn.disabled = true;
-      btn.textContent = "Chọn máy đích bên phải";
+      btn.textContent = "Chọn thiết bị đích bên phải";
       return;
     }
     if (state.lanQueue.length === 0) {
       btn.disabled = true;
-      btn.textContent = `Gửi tới ${peer.name}`;
+      btn.textContent = `Gửi tới ${target.name}`;
       return;
     }
     btn.disabled = false;
-    btn.textContent = `Gửi ${state.lanQueue.length} mục tới ${peer.name}`;
+    btn.textContent = `Gửi ${state.lanQueue.length} mục tới ${target.name}`;
   }
 
   function renderMobile() {
@@ -414,7 +463,7 @@
     const items = state.transfers.filter((t) => t.scope === "mobile" && t.direction === "receive");
     if (items.length === 0) {
       grid.innerHTML =
-        '<div class="empty-box" style="grid-column:1/-1;">Chưa có ảnh hay tệp nào được gửi từ điện thoại trong phiên này. Quét mã QR bên trên và chọn ảnh để gửi ngay.</div>';
+        '<div class="empty-box" style="grid-column:1/-1;">Chưa có tệp nhận từ điện thoại.</div>';
       return;
     }
 
@@ -485,7 +534,7 @@
             <div class="tx-head">
               <div>
                 <div class="tx-title">${esc(t.label)} <span class="pill-muted">${tag}</span></div>
-                <div class="tx-meta">${verb} ${esc(t.peer_name)} · ${fmtBytes(t.transferred_bytes)} / ${fmtBytes(t.total_bytes)}</div>
+                <div class="tx-meta">${verb} ${esc(t.peer_name)} · ${fmtBytes(t.transferred_bytes)}/${fmtBytes(t.total_bytes)}</div>
               </div>
               <div class="btn-row">
                 <div class="tx-meta"><strong>${esc(stateTxt)}</strong></div>
@@ -521,7 +570,7 @@
     state.lanQueue.push(...items);
     renderLanQueue();
     switchView("lan");
-    toast(`Đã nhận ${items.length} mục từ menu Chia sẻ Windows — sẵn sàng gửi LAN & tải sang điện thoại!`);
+    toast(`Đã thêm ${items.length} mục từ menu chia sẻ.`);
   }
 
 
@@ -537,31 +586,62 @@
     toggle.checked = busyOrOn;
 
     if (t.status === "downloading") {
-      statusEl.textContent = "⏳ Đang tự động tải công cụ đường hầm HTTPS (chỉ 1 lần đầu)...";
+      statusEl.textContent = "Đang tải thành phần kết nối HTTPS...";
       activeBox.classList.add("hidden");
     } else if (t.status === "starting") {
-      statusEl.textContent = "⏳ Đang khởi tạo đường hầm HTTPS bảo mật qua Internet...";
+      statusEl.textContent = "Đang khởi tạo liên kết HTTPS...";
       activeBox.classList.add("hidden");
     } else if (t.status === "running" && t.url) {
-      statusEl.textContent = "✓ Đã mở đường hầm HTTPS từ xa — dùng được qua 4G/5G mọi nơi";
+      statusEl.textContent = "Liên kết HTTPS đang hoạt động";
       $("remoteTunnelQrBox").innerHTML = t.qr_svg || "";
       $("remoteTunnelUrlInput").value = t.url;
       activeBox.classList.remove("hidden");
     } else if (t.status === "error") {
-      statusEl.textContent = `⚠ ${t.error || "Không khởi tạo được đường hầm từ xa"}`;
+      statusEl.textContent = `${t.error || "Không thể tạo liên kết HTTPS"}`;
       activeBox.classList.add("hidden");
     } else {
-      statusEl.textContent = "Bật để tạo link HTTPS & QR từ xa không cần chung WiFi";
+      statusEl.textContent = "Tạo liên kết HTTPS và mã QR truy cập ngoài mạng LAN";
       activeBox.classList.add("hidden");
     }
   }
+
+
+  function renderWolHosts() {
+    const macPill = $("hostMacPill");
+    if (macPill) {
+      macPill.textContent = state.telemetry?.mac ? `MAC: ${state.telemetry.mac}` : "MAC: --";
+    }
+    const list = $("wolHostsList");
+    if (!list) return;
+    const hosts = state.wolHosts || [];
+    if (hosts.length === 0) {
+      list.innerHTML = '<div class="empty-box">Chưa có thiết bị Wake-on-LAN nào. Các máy tính LAN phát hiện được sẽ tự lưu địa chỉ MAC tại đây.</div>';
+      return;
+    }
+    list.innerHTML = hosts
+      .map(
+        (h) => `
+        <div class="clip-card" style="align-items:center;">
+          <div style="min-width:0;flex:1;">
+            <div class="row-title">${esc(h.name || h.mac)}</div>
+            <div class="row-sub">${esc(h.mac)}${h.ip ? ` · ${esc(h.ip)}` : ""}</div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary btn-sm" data-wol-wake="${esc(h.mac)}">Bật máy</button>
+            <button class="btn btn-outline btn-sm" data-wol-del="${esc(h.mac)}">Xóa</button>
+          </div>
+        </div>`
+      )
+      .join("");
+  }
+
 
   function renderClipboard() {
     const list = $("clipboardHistoryList");
     if (!list) return;
     const items = state.clipboardItems || [];
     if (items.length === 0) {
-      list.innerHTML = '<div class="empty-box">Chưa có nội dung Clipboard nào. Copy trên máy tính hoặc gửi từ điện thoại để đồng bộ tức thì.</div>';
+      list.innerHTML = '<div class="empty-box">Lịch sử Clipboard trống.</div>';
       return;
     }
     list.innerHTML = items
@@ -575,6 +655,91 @@
           <button class="btn btn-outline btn-sm" data-copy-clip="${idx}">Chép</button>
         </div>`
       )
+      .join("");
+  }
+
+
+
+  async function refreshMirrorState() {
+    try {
+      state.mirror = await apiGet("/api/mirror/state");
+      renderMirror();
+    renderWolHosts();
+    } catch (_) {
+      // Ignore transient loopback errors
+    }
+  }
+
+  function renderMirror() {
+    const m = state.mirror || {};
+    const badge = $("mirrorEngineBadge");
+    const banner = $("mirrorInstallBanner");
+    const sub = $("mirrorInstallSub");
+    const instBtn = $("mirrorInstallBtn");
+    const list = $("mirrorDevicesList");
+    if (!badge || !list) return;
+
+    if (m.ready) {
+      badge.textContent = "Sẵn sàng (scrcpy+ADB)";
+      badge.className = "pill-ok";
+      banner.classList.add("hidden");
+    } else if (m.install_status === "downloading") {
+      badge.textContent = "Đang tải công cụ...";
+      badge.className = "pill-teal";
+      banner.classList.remove("hidden");
+      sub.textContent = "Đang tải thành phần scrcpy và ADB...";
+      instBtn.disabled = true;
+      instBtn.textContent = "Đang tải...";
+    } else {
+      badge.textContent = "Chưa cài công cụ";
+      badge.className = "pill-muted";
+      banner.classList.remove("hidden");
+      sub.textContent = m.install_error
+        ? `${m.install_error}`
+        : "Tải bộ công cụ phản chiếu scrcpy và ADB.";
+      instBtn.disabled = false;
+      instBtn.textContent = "Cài đặt (1 chạm)";
+    }
+
+    const devs = m.devices || [];
+    if (devs.length === 0) {
+      state.activeMirrorSerial = "";
+      list.innerHTML = `
+        <div class="empty-box">
+          <div><strong>Chưa phát hiện điện thoại Android nào qua ADB</strong></div>
+          <div>Kết nối qua cáp USB (bật Gỡ lỗi USB) hoặc ghép đôi không dây bên phải.</div>
+          <div>Hỗ trợ Android 11 trở lên không cần dây cáp.</div>
+        </div>`;
+      return;
+    }
+
+    if (!state.activeMirrorSerial || !devs.some((d) => d.serial === state.activeMirrorSerial)) {
+      state.activeMirrorSerial = devs[0].serial;
+    }
+
+    list.innerHTML = devs
+      .map((d) => {
+        const sel = d.serial === state.activeMirrorSerial ? "selected" : "";
+        const authTag = d.authorized
+          ? '<span class="pill-ok">Đã cấp quyền</span>'
+          : '<span class="pill-muted">Chờ bấm Cho phép trên ĐT</span>';
+        const wifiBtn =
+          d.connection === "USB" && d.authorized
+            ? `<button class="btn btn-outline btn-sm" data-mirror-wifi="${esc(d.serial)}">Chuyển sang WiFi</button>`
+            : "";
+        return `
+          <div class="peer-card ${sel}" data-mirror-sel="${esc(d.serial)}">
+            <div>
+              <div class="peer-name">${esc(d.model)} <span class="pill-teal">${esc(d.connection)}</span></div>
+              <div class="peer-ip">${esc(d.serial)}</div>
+            </div>
+            <div class="btn-row">
+              ${authTag}
+              ${wifiBtn}
+              <button class="btn btn-primary btn-sm" data-mirror-start="${esc(d.serial)}" ${d.authorized ? "" : "disabled"}>Điều khiển ngay</button>
+            </div>
+          </div>`;
+      })
       .join("");
   }
 
@@ -616,11 +781,8 @@
       $("phoneFsControls").classList.add("hidden");
       $("phoneFsList").innerHTML = `
         <div class="empty-box">
-          <div><strong>Cách xem thư mục &amp; tệp trên điện thoại từ máy tính:</strong></div>
-          <div>1. Quét mã QR trong mục <strong>Cầu nối Di động</strong> bằng điện thoại (iPhone / Android).</div>
-          <div>2. Trên trình duyệt điện thoại, chuyển sang tab <strong>Chia sẻ ĐT</strong> và bấm <strong>Chọn thư mục điện thoại cho PC duyệt</strong> (ví dụ: DCIM, Download, Documents).</div>
-          <div>3. Toàn bộ thư mục con và tệp trên điện thoại sẽ xuất hiện ngay tại đây để bạn xem nhanh hoặc tải về máy tính!</div>
-          <div style="margin-top:4px;"><em>Hoặc nếu đã cài app Android LEHA AirLink, bật công tắc chia sẻ bộ nhớ trong app để kết nối tự động qua cổng 53413.</em></div>
+          <div><strong>Chưa có điện thoại kết nối bộ nhớ</strong></div>
+          <div>Mở chia sẻ bộ nhớ trên ứng dụng LEHA AirLink Android hoặc tab Chia sẻ ĐT sau khi quét mã QR.</div>
         </div>`;
       return;
     }
@@ -636,7 +798,7 @@
         const tag = d.kind === "agent" ? "Android App" : `${d.file_count} tệp`;
         return `
           <button class="device-tab ${act}" data-pfs-dev="${esc(d.id)}">
-            <span>📱 ${esc(d.name)}</span>
+            <span>${esc(d.name)}</span>
             <span class="pill-muted">${esc(tag)}</span>
           </button>`;
       })
@@ -892,7 +1054,10 @@
     });
   }
 
+  let activeDialogBusy = false;
   async function pickLocalItems(kind, btnEl) {
+    if (activeDialogBusy) return [];
+    activeDialogBusy = true;
     const endpoint = kind === "folder" ? "/api/dialog/select-folder" : "/api/dialog/select-files";
     const origText = btnEl ? btnEl.textContent : "";
     if (btnEl) {
@@ -901,7 +1066,7 @@
     }
     try {
       const r = await apiPost(endpoint);
-      if (r && r.ok && r.dialog_ok !== false) {
+      if (r && r.ok && r.dialog_ok === true) {
         return r.items || [];
       }
       // Native OS dialog unavailable -> fall back seamlessly to browser picker
@@ -909,6 +1074,7 @@
     } catch (_) {
       return await openBrowserFallbackPicker(kind);
     } finally {
+      activeDialogBusy = false;
       if (btnEl) {
         btnEl.disabled = false;
         btnEl.textContent = origText;
@@ -966,6 +1132,7 @@
     renderPhoneFsDevices();
     renderTunnel();
     renderClipboard();
+    renderMirror();
         toast(`Đã đưa ${items.length} mục vào kho tải cho điện thoại`);
       }
     }
@@ -1004,16 +1171,23 @@
           renderPeers();
         } else if (type === "config_updated") {
           state.config = data.config || state.config;
+          state.wolHosts = state.config.known_wol_hosts || state.wolHosts;
           syncConfigUI();
+          renderWolHosts();
         } else if (type === "mobile_info_updated") {
           state.mobile = data;
           renderMobile();
         } else if (type === "phones_updated") {
           state.mobile.phones = data.phones || [];
           renderMobile();
+          renderPeers();
         } else if (type === "phone_fs_updated") {
           state.phoneFsDevices = data.devices || [];
           renderPhoneFsDevices();
+          renderPeers();
+        } else if (type === "mirror_updated") {
+          state.mirror = data;
+          renderMirror();
         } else if (type === "tunnel_updated") {
           state.tunnel = data;
           renderTunnel();
@@ -1178,11 +1352,63 @@
       }
     });
 
+    $("lanScanSubnetBtn").addEventListener("click", async () => {
+      const btn = $("lanScanSubnetBtn");
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Đang quét...";
+      try {
+        const res = await apiPost("/api/network/scan");
+        if (res.ok) {
+          state.peers = res.peers || state.peers;
+          state.phoneFsDevices = res.phone_fs_devices || state.phoneFsDevices;
+          renderPeers();
+          renderPhoneFsDevices();
+          toast(`Quét xong mạng WiFi: thấy ${getUnifiedRadarDevices().length} thiết bị.`);
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    });
+
     $("lanSendBtn").addEventListener("click", async () => {
       if (!state.selectedPeerId || state.lanQueue.length === 0) return;
+      const target = getUnifiedRadarDevices().find((d) => d.id === state.selectedPeerId);
+      if (!target) return;
+      const paths = state.lanQueue.map((x) => x.path);
+
+      if (target.kind === "phone_fs") {
+        const res = await apiPost("/api/phone-fs/upload", {
+          phone_id: target.phoneFsId,
+          target_dir: "",
+          paths,
+        });
+        if (res.ok) {
+          state.lanQueue = [];
+          renderLanQueue();
+          toast(`Đã gửi ${res.queued} tệp trực tiếp sang ${target.name}!`);
+        } else {
+          toast(res.error || "Không thể gửi sang điện thoại");
+        }
+        return;
+      }
+
+      if (target.kind === "phone_qr") {
+        const s = await apiPost("/api/mobile/stage", { paths });
+        if (s.ok) {
+          state.mobile.staged_files = s.staged_files;
+          state.lanQueue = [];
+          renderLanQueue();
+          renderMobile();
+          toast(`Đã chuyển ${paths.length} mục sang điện thoại.`);
+        }
+        return;
+      }
+
       const res = await apiPost("/api/transfer/send", {
         peer_id: state.selectedPeerId,
-        paths: state.lanQueue.map((x) => x.path),
+        paths,
       });
       if (res.ok) {
         state.lanQueue = [];
@@ -1393,11 +1619,164 @@
       }
     });
 
+    $("phoneFsScanBtn").addEventListener("click", async () => {
+      const btn = $("phoneFsScanBtn");
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Đang quét...";
+      try {
+        const res = await apiPost("/api/network/scan");
+        if (res.ok) {
+          state.peers = res.peers || state.peers;
+          state.phoneFsDevices = res.phone_fs_devices || [];
+          renderPhoneFsDevices();
+          renderPeers();
+          toast(`Quét xong: phát hiện ${state.phoneFsDevices.length} điện thoại đang mở bộ nhớ.`);
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    });
+
     $("phoneFsRefreshBtn").addEventListener("click", async () => {
       const d = await apiGet("/api/phone-fs/devices");
       state.phoneFsDevices = d.devices || [];
       renderPhoneFsDevices();
       toast("Đã làm mới danh sách điện thoại");
+    });
+
+    async function pushItemsIntoCurrentPhoneFolder(items) {
+      if (!state.activePhoneFsId) {
+        toast("Hãy chọn một điện thoại đang kết nối trước khi gửi tệp vào.");
+        return;
+      }
+      if (!items || items.length === 0) return;
+      const res = await apiPost("/api/phone-fs/upload", {
+        phone_id: state.activePhoneFsId,
+        target_dir: state.activePhoneFsPath || "",
+        paths: items.map((x) => x.path),
+      });
+      if (res.ok) {
+        toast(`Đang chép ${res.queued} tệp trực tiếp vào thư mục trên điện thoại!`);
+        setTimeout(() => {
+          if (state.activePhoneFsId) loadPhoneFsDir(state.activePhoneFsId, state.activePhoneFsPath);
+        }, 1200);
+      } else {
+        toast(res.error || "Không thể gửi tệp vào thư mục điện thoại");
+      }
+    }
+
+    $("phoneFsUploadBtn").addEventListener("click", async () => {
+      const items = await pickLocalItems("files", $("phoneFsUploadBtn"));
+      if (items.length) await pushItemsIntoCurrentPhoneFolder(items);
+    });
+
+    $("phoneFsMkdirBtn").addEventListener("click", async () => {
+      if (!state.activePhoneFsId) return;
+      const name = window.prompt("Nhập tên thư mục mới muốn tạo trên điện thoại:");
+      if (!name || !name.trim()) return;
+      const res = await apiPost("/api/phone-fs/mkdir", {
+        phone_id: state.activePhoneFsId,
+        parent_dir: state.activePhoneFsPath || "",
+        name: name.trim(),
+      });
+      if (res.ok) {
+        toast(`Đã tạo thư mục "${res.name}" trên điện thoại!`);
+        loadPhoneFsDir(state.activePhoneFsId, state.activePhoneFsPath);
+      } else {
+        toast(res.error || "Không tạo được thư mục mới");
+      }
+    });
+
+    bindDropZone("phoneFsDropWrap", async (items) => {
+      await pushItemsIntoCurrentPhoneFolder(items);
+    });
+
+    // Mirror & Direct Phone Screen Control Bindings
+    $("mirrorRefreshBtn").addEventListener("click", async () => {
+      await refreshMirrorState();
+      toast(`Đang kết nối ${(state.mirror.devices || []).length} thiết bị Android.`);
+    });
+    $("mirrorStopAllBtn").addEventListener("click", async () => {
+      const res = await apiPost("/api/mirror/stop");
+      if (res.mirror) { state.mirror = res.mirror; renderMirror(); }
+      toast("Đã đóng các cửa sổ phản chiếu điện thoại.");
+    });
+    $("mirrorInstallBtn").addEventListener("click", async () => {
+      const res = await apiPost("/api/mirror/install");
+      if (res.mirror) { state.mirror = res.mirror; renderMirror(); }
+      toast(res.message || "Đang cài đặt công cụ điều khiển...");
+    });
+
+    $("mirrorDevicesList").addEventListener("click", async (e) => {
+      const startBtn = e.target.closest("[data-mirror-start]");
+      if (startBtn) {
+        const serial = startBtn.dataset.mirrorStart;
+        state.activeMirrorSerial = serial;
+        const res = await apiPost("/api/mirror/start", {
+          serial,
+          turn_screen_off: $("mirrorScreenOff").checked,
+          stay_awake: $("mirrorStayAwake").checked,
+          max_size: Number($("mirrorMaxSize").value || 1280),
+        });
+        toast(res.message || (res.ok ? "Đang mở màn hình ĐT..." : "Không thể mở"));
+        return;
+      }
+      const wifiBtn = e.target.closest("[data-mirror-wifi]");
+      if (wifiBtn) {
+        const serial = wifiBtn.dataset.mirrorWifi;
+        toast("Đang chuyển điện thoại sang chế độ WiFi không dây (cổng 5555)...");
+        const res = await apiPost("/api/mirror/wifi-switch", { serial });
+        if (res.mirror) { state.mirror = res.mirror; renderMirror(); }
+        toast(res.message || (res.ok ? "Đã chuyển sang WiFi!" : "Chuyển WiFi thất bại"));
+        return;
+      }
+      const card = e.target.closest("[data-mirror-sel]");
+      if (card) {
+        state.activeMirrorSerial = card.dataset.mirrorSel;
+        renderMirror();
+      }
+    });
+
+    $("mirrorPairBtn").addEventListener("click", async () => {
+      const ep = $("mirrorPairEp").value.trim();
+      const code = $("mirrorPairCode").value.trim();
+      toast("Đang ghép đôi Wireless Debugging...");
+      const res = await apiPost("/api/mirror/pair", { ip_port: ep, code });
+      toast(res.message || (res.ok ? "Ghép đôi thành công!" : "Ghép đôi thất bại"));
+    });
+
+    $("mirrorConnBtn").addEventListener("click", async () => {
+      const ep = $("mirrorConnEp").value.trim();
+      toast(`Đang kết nối WiFi ADB tới ${ep}...`);
+      const res = await apiPost("/api/mirror/connect", { ip_port: ep });
+      if (res.mirror) { state.mirror = res.mirror; renderMirror(); }
+      toast(res.message || (res.ok ? "Đã kết nối!" : "Kết nối thất bại"));
+    });
+
+    document.querySelectorAll("[data-mkey]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const res = await apiPost("/api/mirror/control", {
+          serial: state.activeMirrorSerial,
+          action: btn.dataset.mkey,
+        });
+        if (!res.ok) toast(res.message || "Chưa kết nối thiết bị Android");
+      });
+    });
+
+    $("mirrorTextForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const inp = $("mirrorTextInput");
+      const txt = inp.value.trim();
+      if (!txt) return;
+      inp.value = "";
+      const res = await apiPost("/api/mirror/control", {
+        serial: state.activeMirrorSerial,
+        action: "input_text",
+        text: txt,
+      });
+      toast(res.ok ? "Đã gửi chữ sang điện thoại!" : (res.message || "Lỗi gửi chữ"));
     });
     $("phoneFsOpenRecvBtn").addEventListener("click", () => apiPost("/api/system/open-folder", { path: state.config.receive_dir }));
     $("connectPhoneAgentBtn").addEventListener("click", async () => {
@@ -1522,6 +1901,36 @@
     // Pro Tools: Clipboard Sync & Remote Control
     $("cfgClipAutoSync").addEventListener("change", (e) => saveConfig({ clipboard_auto_sync: e.target.checked }));
     $("cfgRemoteControl").addEventListener("change", (e) => saveConfig({ remote_control_enabled: e.target.checked }));
+    $("cfgRemoteFullControl").addEventListener("change", (e) => saveConfig({ remote_full_control: e.target.checked }));
+    $("wolAddForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = $("wolNameInput").value.trim();
+      const mac = $("wolMacInput").value.trim();
+      if (!mac) return;
+      const res = await apiPost("/api/wol/add", { name, mac });
+      if (res.ok) {
+        $("wolNameInput").value = "";
+        $("wolMacInput").value = "";
+        state.wolHosts = res.wol_hosts || [];
+        renderWolHosts();
+        toast("Đã lưu thiết bị Wake-on-LAN");
+      } else {
+        toast(res.error || "Địa chỉ MAC không hợp lệ");
+      }
+    });
+    $("wolHostsList").addEventListener("click", async (e) => {
+      const wakeBtn = e.target.closest("[data-wol-wake]");
+      if (wakeBtn) {
+        const res = await apiPost("/api/wol/wake", { mac: wakeBtn.dataset.wolWake });
+        toast(res.message || (res.ok ? "Đã gửi lệnh bật máy" : "Không thể gửi gói WOL"));
+        return;
+      }
+      const delBtn = e.target.closest("[data-wol-del]");
+      if (delBtn) {
+        const res = await apiPost("/api/wol/remove", { mac: delBtn.dataset.wolDel });
+        if (res.ok) { state.wolHosts = res.wol_hosts || []; renderWolHosts(); }
+      }
+    });
 
     $("clipCapturePcBtn").addEventListener("click", async () => {
       const res = await apiPost("/api/clipboard/capture-pc");
@@ -1590,6 +1999,9 @@
     state.phoneFsDevices = boot.phone_fs_devices || [];
     state.clipboardItems = boot.clipboard || [];
     state.tunnel = boot.tunnel || state.tunnel;
+    state.mirror = boot.mirror || state.mirror;
+    state.telemetry = boot.telemetry || {};
+    state.wolHosts = boot.wol_hosts || [];
     state.chatLanChannels = boot.chat_lan || { __lan_room__: [] };
     state.chatRemote = boot.chat_remote || state.chatRemote;
 
