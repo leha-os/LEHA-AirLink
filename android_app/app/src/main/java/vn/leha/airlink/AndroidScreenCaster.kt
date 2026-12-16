@@ -170,7 +170,7 @@ class ScreenCaptureService : Service() {
             mgr.createNotificationChannel(ch)
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("LEHA AirLink")
             .setContentText("Đang chia sẻ màn hình thiết bị qua mạng nội bộ")
             .setOngoing(true)
