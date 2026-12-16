@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+dist/
+build/
+*.egg-info/
+
+# Android / Gradle
+.gradle/
+android_app/.gradle/
+android_app/build/
+android_app/app/build/
+android_app/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Runtime data
+*.log
+config.json
