@@ -11,8 +11,8 @@ android {
         applicationId = "vn.leha.airlink"
         minSdk = 24
         targetSdk = 34
-        versionCode = 7
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.3.0"
     }
 
     buildFeatures {
@@ -50,6 +50,6 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    // Zero-permission native Google Play Services QR Scanner
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    implementation("com.google.zxing:core:3.5.3")
 }

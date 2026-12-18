@@ -126,7 +126,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LehaBrandMark(modifier: Modifier = Modifier) {
+internal fun LehaBrandMark(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -392,6 +392,13 @@ fun LehaAirLinkAppRoot() {
     var showWolModal by remember { mutableStateOf(false) }
     var manualMacDraft by remember { mutableStateOf(pcMac) }
     var confirmPowerAction by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showAppInfoModal by remember { mutableStateOf(false) }
+    var localDeviceName by remember { mutableStateOf(LanBridgeClient.getLocalDeviceName(context)) }
+    var localWifiIp by remember { mutableStateOf(LanBridgeClient.getLocalWifiIp()) }
+    var showRenameDeviceModal by remember { mutableStateOf(false) }
+    var deviceNameDraft by remember { mutableStateOf(localDeviceName) }
+    var manualPeerIpDraft by remember { mutableStateOf("") }
+    var scanningP2p by remember { mutableStateOf(false) }
 
     fun autoDownloadBatch(items: List<StagedFileItem>) {
         if (items.isEmpty() || bridgeUrl.isBlank()) return
@@ -480,51 +487,95 @@ fun LehaAirLinkAppRoot() {
         }
     }
 
-    suspend fun pollPcOnce(url: String) {
-        accessibilityOn = LehaRemoteAccessibilityService.isEnabled()
-        screenCastingOn = AndroidScreenCaster.isCasting()
-        if (url.isBlank()) {
-            isConnected = false
-            return
+    fun mergeMeshDevices(hubDevices: List<MeshDeviceItem>) {
+        val merged = LinkedHashMap<String, MeshDeviceItem>()
+        // 1. Saved Android peers (keeps Tab S9 / Z Fold 7 visible across restarts)
+        for (saved in LanBridgeClient.getKnownAndroidPeers(context)) {
+            merged[saved.deviceId] = saved
         }
-        val res = LanBridgeClient.fetchPcState(url)
-        if (res.isSuccess) {
-            val st = res.getOrThrow()
-            isConnected = true
-            pcName = st.pcName
-            if (st.pcMac.isNotBlank()) pcMac = st.pcMac
-            LanBridgeClient.savePcIdentity(context, st.pcName, st.pcMac)
+        // 2. Hub-reported devices (when laptop is online)
+        for (d in hubDevices) {
+            merged[d.deviceId] = d
+        }
+        // 3. Direct UDP / P2P-probed Android peers (works with zero laptop!)
+        for (direct in PhoneFileServer.getLiveDirectPeers()) {
+            val prev = merged[direct.deviceId]
+            merged[direct.deviceId] = if (prev != null && !direct.online && prev.online) prev else direct
+        }
+        val sorted = merged.values.sortedWith(compareBy<MeshDeviceItem>({ !it.online }, { it.name.lowercase() }))
+        meshDevices = sorted
 
-            val fresh = st.files.filter { it.id !in processedFileIds }
-            if (fresh.isNotEmpty()) {
-                if (autoSaveEnabled) {
-                    autoDownloadBatch(fresh)
-                } else if (pendingConfirmBatch.isEmpty()) {
-                    pendingConfirmBatch = fresh
-                }
+        // If laptop is offline and user is still on "__pc__", auto-select first online Android peer for instant P2P send
+        if (!isConnected && selectedTargetId == "__pc__") {
+            val onlinePeer = sorted.firstOrNull { it.deviceType != "pc" && it.online }
+            if (onlinePeer != null) {
+                selectedTargetId = onlinePeer.deviceId
             }
-
-            // Sync 3-device Mesh & Auto-Pull Offline Inbox for this Phone/Tablet
-            LanBridgeClient.syncMeshAndInbox(context, url, phoneServerOn, screenCastingOn).onSuccess { (devs, inbox) ->
-                meshDevices = devs
-                if (inbox.isNotEmpty()) {
-                    downloadOfflineInboxBatch(inbox)
-                }
-            }
-
-            // Auto-flush any files queued locally while PC was turned off
-            flushLocalOutbox(url)
-        } else {
-            isConnected = false
         }
     }
 
-    // Background polling loop for instant auto-download from PC
+    suspend fun pollPcOnce(url: String) {
+        accessibilityOn = LehaRemoteAccessibilityService.isEnabled()
+        screenCastingOn = AndroidScreenCaster.isCasting()
+        phoneServerOn = PhoneFileServer.isRunning()
+        localWifiIp = LanBridgeClient.getLocalWifiIp()
+
+        var hubDevs: List<MeshDeviceItem> = emptyList()
+        if (url.isNotBlank()) {
+            val res = LanBridgeClient.fetchPcState(url)
+            if (res.isSuccess) {
+                val st = res.getOrThrow()
+                isConnected = true
+                pcName = st.pcName
+                if (st.pcMac.isNotBlank()) pcMac = st.pcMac
+                LanBridgeClient.savePcIdentity(context, st.pcName, st.pcMac)
+
+                val fresh = st.files.filter { it.id !in processedFileIds }
+                if (fresh.isNotEmpty()) {
+                    if (autoSaveEnabled) {
+                        autoDownloadBatch(fresh)
+                    } else if (pendingConfirmBatch.isEmpty()) {
+                        pendingConfirmBatch = fresh
+                    }
+                }
+
+                LanBridgeClient.syncMeshAndInbox(context, url, phoneServerOn, screenCastingOn).onSuccess { (devs, inbox) ->
+                    hubDevs = devs
+                    if (inbox.isNotEmpty()) {
+                        downloadOfflineInboxBatch(inbox)
+                    }
+                }
+                flushLocalOutbox(url)
+            } else {
+                isConnected = false
+            }
+        } else {
+            isConnected = false
+        }
+
+        // Probe saved Android peers directly when no live UDP beacon heard yet
+        if (PhoneFileServer.getLiveDirectPeers().none { it.online }) {
+            for (saved in LanBridgeClient.getKnownAndroidPeers(context).take(3)) {
+                if (saved.ip.isNotBlank()) {
+                    LanBridgeClient.probeAndroidPeer(context, saved.ip, saved.agentPort)
+                }
+            }
+        }
+        mergeMeshDevices(hubDevs)
+    }
+
+    // Auto-start embedded Serverless P2P node on app launch so Z Fold 7 & Tab S9 connect automatically without Laptop
+    LaunchedEffect(Unit) {
+        PhoneFileServer.start(context)
+        phoneServerOn = PhoneFileServer.isRunning()
+        mergeMeshDevices(emptyList())
+    }
+
+    // Continuous discovery & sync loop (runs even when bridgeUrl is empty for Serverless Android-to-Android P2P!)
     LaunchedEffect(bridgeUrl, autoSaveEnabled) {
-        if (bridgeUrl.isBlank()) return@LaunchedEffect
         while (true) {
             pollPcOnce(bridgeUrl)
-            delay(2000)
+            delay(2200)
         }
     }
 
@@ -552,11 +603,22 @@ fun LehaAirLinkAppRoot() {
             .startScan()
             .addOnSuccessListener { barcode ->
                 val raw = barcode.rawValue ?: return@addOnSuccessListener
-                bridgeUrl = raw
-                manualUrlDraft = raw
-                LanBridgeClient.saveBridgeUrl(context, raw)
-                scope.launch { pollPcOnce(raw) }
-                Toast.makeText(context, "Đã liên kết máy tính", Toast.LENGTH_SHORT).show()
+                val p2pPeer = LanBridgeClient.parsePeerQrUri(raw)
+                if (p2pPeer != null) {
+                    scope.launch {
+                        val probed = LanBridgeClient.probeAndroidPeer(context, p2pPeer.ip, p2pPeer.agentPort) ?: p2pPeer
+                        PhoneFileServer.registerDirectPeer(probed)
+                        selectedTargetId = probed.deviceId
+                        mergeMeshDevices(emptyList())
+                        Toast.makeText(context, "Đã kết nối P2P trực tiếp với ${probed.name}", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    bridgeUrl = raw
+                    manualUrlDraft = raw
+                    LanBridgeClient.saveBridgeUrl(context, raw)
+                    scope.launch { pollPcOnce(raw) }
+                    Toast.makeText(context, "Đã liên kết máy tính", Toast.LENGTH_SHORT).show()
+                }
             }
             .addOnFailureListener {
                 manualUrlDraft = bridgeUrl
@@ -720,8 +782,16 @@ fun LehaAirLinkAppRoot() {
                         LehaBrandMark(modifier = Modifier.size(36.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
+                            val directPeersOnline = meshDevices.filter { it.deviceType != "pc" && it.online }
+                            val anyOnline = isConnected || directPeersOnline.isNotEmpty()
+                            val statusLine = when {
+                                isConnected && directPeersOnline.isNotEmpty() -> "Đã kết nối: $pcName (+${directPeersOnline.size})"
+                                isConnected -> "Đã kết nối: $pcName"
+                                directPeersOnline.isNotEmpty() -> "P2P Trực tiếp: ${directPeersOnline.first().name}"
+                                else -> "Sẵn sàng kết nối (LAN/P2P)"
+                            }
                             Text(
-                                text = "LEHA AirLink Pro",
+                                text = "LEHA AirLink",
                                 fontSize = 15.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = ColorTextPrimary,
@@ -733,11 +803,11 @@ fun LehaAirLinkAppRoot() {
                                     modifier = Modifier
                                         .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(if (isConnected) ColorProgress else Color(0xFFB8C4C8))
+                                        .background(if (anyOnline) ColorProgress else Color(0xFFB8C4C8))
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (isConnected) "Đã kết nối: $pcName" else "Chưa kết nối PC",
+                                    text = statusLine,
                                     fontSize = 12.sp,
                                     color = ColorTextSecondary,
                                     maxLines = 1,
@@ -746,7 +816,17 @@ fun LehaAirLinkAppRoot() {
                             }
                         }
                     }
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedIconButton(
+                        onClick = { showAppInfoModal = true },
+                        modifier = Modifier.size(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ColorBorder),
+                        colors = IconButtonDefaults.outlinedIconButtonColors(containerColor = ColorCard, contentColor = ColorTextPrimary)
+                    ) {
+                        Icon(Icons.Outlined.Info, contentDescription = "Thông tin ứng dụng", modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
                     LehaCompactOutlineButton(
                         text = "Quét QR",
                         icon = Icons.Outlined.QrCodeScanner,
@@ -1563,108 +1643,184 @@ fun LehaAirLinkAppRoot() {
                     }
                 }
 
-                /* ==================== TAB 4: PHONE STORAGE ==================== */
+                /* ==================== TAB 4: DEVICES, P2P & APP INFO ==================== */
                 4 -> {
+                    val myPeerQr = remember(localWifiIp, localDeviceName) { LanBridgeClient.buildLocalPeerQrUri(context) }
+                    val allFilesOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager() else true
+
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        // 1. Direct Android-to-Android P2P Connection (Zero Laptop Needed!)
                         item {
-                        LehaCard {
-                            SectionHeader("Bộ nhớ điện thoại hai chiều")
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "Cho phép máy tính duyệt cây thư mục, xem nhanh và chép tệp trực tiếp vào bộ nhớ thiết bị qua cổng 53413.",
-                                fontSize = 13.sp,
-                                color = ColorTextSecondary
-                            )
-                            Spacer(Modifier.height(14.dp))
-                            if (phoneServerOn) {
-                                LehaSecondaryButton(
-                                    text = "Đang chia sẻ (Nhấn để tắt)",
-                                    icon = Icons.Outlined.StopCircle,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    isDanger = true
-                                ) {
-                                    PhoneFileServer.stop()
-                                    phoneServerOn = false
-                                }
-                            } else {
-                                LehaPrimaryButton(
-                                    text = "Mở bộ nhớ ĐT cho máy tính",
-                                    icon = Icons.Outlined.FolderShared,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-                                        context.startActivity(
-                                            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+                            LehaCard {
+                                SectionHeader(
+                                    text = "Kết nối P2P không cần Laptop",
+                                    trailing = {
+                                        Text(
+                                            text = if (phoneServerOn) "Đang bật" else "Tắt",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (phoneServerOn) ColorTeal else ColorTextSecondary
                                         )
-                                    } else {
-                                        PhoneFileServer.start(context)
-                                        phoneServerOn = true
+                                    }
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    "Dùng máy Android khác bấm Quét QR mã bên dưới (hoặc bấm Quét WiFi P2P) để truyền tệp, nhắn Flow và duyệt bộ nhớ trực tiếp không cần PC.",
+                                    fontSize = 12.5.sp,
+                                    color = ColorTextSecondary
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    PeerQrCodeBox(content = myPeerQr, sizeDp = 136)
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(localDeviceName, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ColorTextPrimary)
+                                        Text(
+                                            if (localWifiIp.isNotBlank()) "$localWifiIp:53413" else "Hãy kết nối WiFi/Hotspot",
+                                            fontSize = 12.sp,
+                                            color = ColorTeal,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        LehaPrimaryButton(
+                                            text = if (scanningP2p) "Đang quét..." else "Quét WiFi P2P",
+                                            icon = Icons.Outlined.Search,
+                                            enabled = !scanningP2p,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            scanningP2p = true
+                                            scope.launch {
+                                                val found = LanBridgeClient.scanLanForAndroidPeers(context)
+                                                mergeMeshDevices(emptyList())
+                                                scanningP2p = false
+                                                Toast.makeText(
+                                                    context,
+                                                    if (found.isNotEmpty()) "Đã tìm thấy ${found.size} thiết bị Android" else "Chưa thấy máy Android nào khác trên WiFi",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = manualPeerIpDraft,
+                                        onValueChange = { manualPeerIpDraft = it },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        placeholder = { Text("IP máy Android kia (vd 192.168.0.108)", fontSize = 12.5.sp, color = ColorTextSecondary) },
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = ColorTeal,
+                                            unfocusedBorderColor = ColorBorder
+                                        )
+                                    )
+                                    LehaSecondaryButton("Kết nối") {
+                                        val ip = manualPeerIpDraft.trim()
+                                        if (ip.isNotEmpty()) {
+                                            scope.launch {
+                                                val peer = LanBridgeClient.probeAndroidPeer(context, ip)
+                                                if (peer != null) {
+                                                    manualPeerIpDraft = ""
+                                                    selectedTargetId = peer.deviceId
+                                                    mergeMeshDevices(emptyList())
+                                                    Toast.makeText(context, "Đã kết nối trực tiếp: ${peer.name}", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    Toast.makeText(context, "Không kết nối được tới $ip:53413", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        }
+                        // 2. Full Storage & Screen Share Permissions
                         item {
-                        LehaCard {
-                            SectionHeader("Chia sẻ màn hình thiết bị này (cho PC/Tab/Fold điều khiển)")
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "Cho phép các thiết bị còn lại xem và chạm điều khiển trực tiếp màn hình thiết bị này qua WiFi.",
-                                fontSize = 13.sp,
-                                color = ColorTextSecondary
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            if (screenCastingOn) {
+                            LehaCard {
+                                SectionHeader("Quyền bộ nhớ & Chia sẻ màn hình")
+                                Spacer(Modifier.height(10.dp))
                                 LehaSecondaryButton(
-                                    text = "Đang chia sẻ màn hình (Nhấn để tắt)",
-                                    icon = Icons.Outlined.StopScreenShare,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    isDanger = true
-                                ) {
-                                    context.startService(Intent(context, ScreenCaptureService::class.java).apply { action = ScreenCaptureService.ACTION_STOP })
-                                    AndroidScreenCaster.stop()
-                                    screenCastingOn = false
-                                }
-                            } else {
-                                LehaPrimaryButton(
-                                    text = "Bật chia sẻ màn hình thiết bị",
-                                    icon = Icons.Outlined.ScreenShare,
+                                    text = if (allFilesOk) "Toàn quyền duyệt bộ nhớ: Đã cấp" else "Cấp quyền duyệt toàn bộ bộ nhớ",
+                                    icon = Icons.Outlined.FolderShared,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                                    screenCastLauncher.launch(mgr.createScreenCaptureIntent())
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                        )
+                                    } else {
+                                        Toast.makeText(context, "Đã sẵn sàng quyền bộ nhớ", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            LehaSecondaryButton(
-                                text = if (accessibilityOn) "Quyền chạm điều khiển từ xa: Đã bật" else "Bật quyền chạm điều khiển từ xa (Trợ năng)",
-                                icon = Icons.Outlined.TouchApp,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                Spacer(Modifier.height(8.dp))
+                                if (screenCastingOn) {
+                                    LehaSecondaryButton(
+                                        text = "Đang chia sẻ màn hình (Nhấn để tắt)",
+                                        icon = Icons.Outlined.StopScreenShare,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        isDanger = true
+                                    ) {
+                                        context.startService(Intent(context, ScreenCaptureService::class.java).apply { action = ScreenCaptureService.ACTION_STOP })
+                                        AndroidScreenCaster.stop()
+                                        screenCastingOn = false
+                                    }
+                                } else {
+                                    LehaPrimaryButton(
+                                        text = "Bật chia sẻ màn hình thiết bị",
+                                        icon = Icons.Outlined.ScreenShare,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                        screenCastLauncher.launch(mgr.createScreenCaptureIntent())
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                LehaSecondaryButton(
+                                    text = if (accessibilityOn) "Quyền chạm điều khiển từ xa: Đã bật" else "Bật quyền chạm điều khiển (Trợ năng)",
+                                    icon = Icons.Outlined.TouchApp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                }
                             }
                         }
 
-                        }
+                        // 3. Pair with PC & Device Identity + Professional About/License
                         item {
-                        LehaCard {
-                            SectionHeader("Kết nối máy tính")
-                            Spacer(Modifier.height(10.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                LehaPrimaryButton("Quét mã QR", Icons.Outlined.QrCodeScanner, modifier = Modifier.weight(1f)) {
-                                    startQrScan()
+                            LehaCard {
+                                SectionHeader("Hồ sơ thiết bị & Thông tin ứng dụng")
+                                Spacer(Modifier.height(10.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    LehaSecondaryButton("Đổi tên máy", Icons.Outlined.Edit, modifier = Modifier.weight(1f)) {
+                                        deviceNameDraft = localDeviceName
+                                        showRenameDeviceModal = true
+                                    }
+                                    LehaSecondaryButton("Link PC", Icons.Outlined.Link, modifier = Modifier.weight(1f)) {
+                                        manualUrlDraft = bridgeUrl
+                                        showConnectModal = true
+                                    }
                                 }
-                                LehaSecondaryButton("Nhập thủ công", Icons.Outlined.Link, modifier = Modifier.weight(1f)) {
-                                    manualUrlDraft = bridgeUrl
-                                    showConnectModal = true
+                                Spacer(Modifier.height(10.dp))
+                                LehaSecondaryButton(
+                                    text = "Thông tin ứng dụng, Chẩn đoán & Giấy phép MIT",
+                                    icon = Icons.Outlined.Info,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    showAppInfoModal = true
                                 }
                             }
-                        }
                         }
                     }
                 }
@@ -1786,6 +1942,52 @@ fun LehaAirLinkAppRoot() {
                         remoteStatusMsg = msg
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
+                }
+            }
+        }
+    }
+
+    // 3B. App Info, Diagnostics & MIT License Modal
+    if (showAppInfoModal) {
+        AppInfoAndLicenseDialog(
+            localIp = localWifiIp,
+            deviceName = localDeviceName,
+            deviceId = LanBridgeClient.getLocalDeviceId(context),
+            p2pServerActive = phoneServerOn,
+            udpDiscoveryActive = PhoneFileServer.isUdpListening(),
+            peerCount = meshDevices.count { it.online },
+            onDismiss = { showAppInfoModal = false }
+        )
+    }
+
+    // 3C. Edit Local Device Name Modal
+    if (showRenameDeviceModal) {
+        LehaDialogFrame(
+            title = "Đổi tên thiết bị",
+            subtitle = "Tên hiển thị với các thiết bị khác trong mạng LAN và Flow.",
+            onDismiss = { showRenameDeviceModal = false }
+        ) {
+            OutlinedTextField(
+                value = deviceNameDraft,
+                onValueChange = { deviceNameDraft = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                placeholder = { Text("Ví dụ: Galaxy Z Fold 7", fontSize = 13.sp, color = ColorTextSecondary) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = ColorTeal,
+                    unfocusedBorderColor = ColorBorder
+                )
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LehaSecondaryButton("Hủy", modifier = Modifier.weight(1f)) { showRenameDeviceModal = false }
+                LehaPrimaryButton("Lưu tên", modifier = Modifier.weight(1f)) {
+                    val clean = deviceNameDraft.trim()
+                    if (clean.isNotEmpty()) {
+                        LanBridgeClient.saveLocalDeviceName(context, clean)
+                        localDeviceName = clean
+                    }
+                    showRenameDeviceModal = false
                 }
             }
         }

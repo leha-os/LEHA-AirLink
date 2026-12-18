@@ -1,9 +1,9 @@
 [project]
 name = "leha-airlink"
-version = "1.2.0"
+version = "1.3.0"
 description = "High-speed local network file transfer, mobile QR bridge, and E2EE messaging suite."
 readme = "README.md"
-license = { text = "Apache-2.0" }
+license = { text = "MIT" }
 authors = [{ name = "LEHA" }]
 requires-python = ">=3.9"
 dependencies = []

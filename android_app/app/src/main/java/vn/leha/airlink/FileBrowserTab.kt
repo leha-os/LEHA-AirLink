@@ -125,6 +125,16 @@ fun FileBrowserTab(
         }
     }
 
+    // Auto-switch to an online Android peer (e.g. Tab S9 / Z Fold 7) when Laptop is offline
+    LaunchedEffect(isConnected, meshDevices) {
+        if (!isConnected && selectedTargetKey == "__pc__") {
+            val onlinePeer = meshDevices.firstOrNull { it.deviceType != "pc" && it.online && it.ip.isNotBlank() }
+            if (onlinePeer != null) {
+                selectedTargetKey = onlinePeer.deviceId
+            }
+        }
+    }
+
     LaunchedEffect(selectedTargetKey, bridgeUrl, isConnected) {
         currentPath = ""
         searchQuery = ""
@@ -541,17 +551,22 @@ fun FileBrowserTab(
                                 val next = renameDraft.trim()
                                 if (next.isEmpty() || next == entry.name) {
                                     renameTarget = null
-                                    return@Button
-                                }
-                                renameTarget = null
-                                scope.launch {
-                                    val (ok, msg) = if (browsingPc) {
-                                        LanBridgeClient.renamePcEntry(bridgeUrl, entry.path, next)
-                                    } else {
-                                        LanBridgeClient.renameAndroidPeerEntry(activePeer!!.ip, activePeer.agentPort, entry.path, next)
+                                } else {
+                                    renameTarget = null
+                                    scope.launch {
+                                        val (ok, msg) = if (browsingPc) {
+                                            LanBridgeClient.renamePcEntry(bridgeUrl, entry.path, next)
+                                        } else {
+                                            val peer = activePeer
+                                            if (peer != null) {
+                                                LanBridgeClient.renameAndroidPeerEntry(peer.ip, peer.agentPort, entry.path, next)
+                                            } else {
+                                                false to "Thiết bị không trực tuyến"
+                                            }
+                                        }
+                                        Toast.makeText(context, if (ok) "Đã đổi tên" else msg, Toast.LENGTH_SHORT).show()
+                                        if (ok) refreshListing()
                                     }
-                                    Toast.makeText(context, if (ok) "Đã đổi tên" else msg, Toast.LENGTH_SHORT).show()
-                                    if (ok) refreshListing()
                                 }
                             },
                             modifier = Modifier.weight(1f).height(46.dp),

@@ -153,7 +153,7 @@ class PhoneMirrorManager:
         try:
             req = urllib.request.Request(
                 SCRCPY_RELEASES_API,
-                headers={"User-Agent": "LEHA-AirLink/1.2.0"},
+                headers={"User-Agent": "LEHA-AirLink/1.3.0"},
             )
             with urllib.request.urlopen(req, timeout=10) as resp:
                 meta = json.loads(resp.read().decode("utf-8"))
@@ -166,7 +166,7 @@ class PhoneMirrorManager:
             pass
 
         try:
-            req = urllib.request.Request(dl_url, headers={"User-Agent": "LEHA-AirLink/1.2.0"})
+            req = urllib.request.Request(dl_url, headers={"User-Agent": "LEHA-AirLink/1.3.0"})
             with urllib.request.urlopen(req, timeout=90) as resp:
                 raw_zip = resp.read()
             target_dir = self._bin_dir()

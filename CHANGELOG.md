@@ -2,6 +2,17 @@
 
 All notable changes to **LEHA AirLink** are documented in this file.
 
+## [1.3.0] - 2026-12-18
+
+### Added
+- **Serverless Android-to-Android P2P Mesh (`PhoneFileServer.kt`, `LanBridgeClient.kt`):** Every Android client now auto-starts an embedded P2P node on launch (`TCP 53413` + `UDP 53410` broadcaster & listener) so phones and tablets (e.g., Galaxy Z Fold 7 and Galaxy Tab S9) automatically discover, pair, transfer files directly to MediaStore Gallery, browse/edit each other's storage, and remote-control each other with zero PC required.
+- **Direct Android-to-Android QR Pairing & Active WiFi Subnet Scan (`AppInfoDialog.kt`, `MainActivity.kt`):** Added ZXing-powered `leha-peer://` QR code generation on Android, mutual peer handshake (`/api/peer/hello`), active `/24` subnet scanning on port `53413`, and manual Android IP pairing.
+- **Serverless Direct Flow Chat (`LocalFlowStore.kt`, `FlowChatTab.kt`):** Flow Chat now operates seamlessly in hybrid mode—syncing 3-way through the PC Hub when online and automatically falling back to direct peer-to-peer Android Flow synchronization (text, links, images, and files) when no laptop is connected.
+- **Professional Android App Info, Live Diagnostics & MIT License (`AppInfoDialog.kt`):** Added top-bar Info button and Tab 4 device profile displaying brand lockup, version `1.3.0 (Build 5)`, author (`LEHA`), package/protocol specs, editable device name, local WiFi IP, live P2P/UDP/storage/accessibility health checks, and full MIT License text.
+
+### Fixed
+- Automatically selects an online Android peer in `Truyền tệp` and `Duyệt tệp` when the laptop is offline, eliminating dead-end PC-disconnected prompts during direct phone-tablet sessions.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added
