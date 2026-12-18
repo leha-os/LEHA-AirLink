@@ -1,4 +1,4 @@
-﻿name: Build LEHA AirLink v1.3.1
+﻿name: Build LEHA AirLink v1.3.2
 
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ jobs:
       - run: python -m PyInstaller --noconfirm --clean --onefile --noconsole --name "LEHA_AirLink" --icon "assets\leha_airlink.ico" --collect-submodules leha_airlink --add-data "web;web" --add-data "assets;assets" main.py
       - uses: actions/upload-artifact@v4
         with:
-          name: LEHA_AirLink_v1.3.1_Windows_EXE
+          name: LEHA_AirLink_v1.3.2_Windows_EXE
           path: dist/LEHA_AirLink.exe
           if-no-files-found: error
 
@@ -37,8 +37,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
-      - name: Check Android project files
-        run: ls -la android_app android_app/app android_app/app/src/main/java/vn/leha/airlink
       - name: Build APK
         working-directory: android_app
         run: |
@@ -47,9 +45,9 @@ jobs:
           else
             gradle assembleDebug --stacktrace --no-daemon --offline || gradle assembleDebug --stacktrace --no-daemon
           fi
-      - run: cp android_app/app/build/outputs/apk/debug/app-debug.apk android_app/LEHA_AirLink_v1.3.1.apk
+      - run: cp android_app/app/build/outputs/apk/debug/app-debug.apk android_app/LEHA_AirLink_v1.3.2.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: LEHA_AirLink_v1.3.1_Android_APK
-          path: android_app/LEHA_AirLink_v1.3.1.apk
+          name: LEHA_AirLink_v1.3.2_Android_APK
+          path: android_app/LEHA_AirLink_v1.3.2.apk
           if-no-files-found: error
