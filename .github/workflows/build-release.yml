@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main, master ]
 
+permissions:
+  contents: write
+
 jobs:
   build-windows-exe:
     runs-on: windows-latest
@@ -63,3 +66,28 @@ jobs:
           name: LEHA_AirLink_v1.3.4_Android_APK
           path: android_app/LEHA_AirLink_v1.3.4.apk
           if-no-files-found: error
+
+  publish-release:
+    needs: [build-windows-exe, build-android-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: LEHA_AirLink_v1.3.4_Windows_EXE
+          path: release_assets/win
+      - uses: actions/download-artifact@v4
+        with:
+          name: LEHA_AirLink_v1.3.4_Android_APK
+          path: release_assets/apk
+      - run: |
+          mv release_assets/win/LEHA_AirLink.exe release_assets/LEHA_AirLink_v1.3.4.exe
+          mv release_assets/apk/LEHA_AirLink_v1.3.4.apk release_assets/LEHA_AirLink_v1.3.4.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.3.4
+          name: LEHA AirLink v1.3.4
+          generate_release_notes: true
+          files: |
+            release_assets/LEHA_AirLink_v1.3.4.exe
+            release_assets/LEHA_AirLink_v1.3.4.apk
