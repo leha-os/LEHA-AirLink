@@ -19,7 +19,7 @@ class PeerDiscovery:
     """Broadcasts presence frames on UDP and tracks online LAN nodes."""
 
     PEER_TTL_SECONDS = 12.0
-    BEACON_INTERVAL_SECONDS = 2.5
+    BEACON_INTERVAL_SECONDS = 1.2
 
     def __init__(
         self,
@@ -86,9 +86,16 @@ class PeerDiscovery:
             sock.settimeout(1.0)
             targets = {"255.255.255.255"}
             local_ip = get_local_ip()
-            parts = local_ip.split(".")
-            if len(parts) == 4 and not local_ip.startswith("127."):
-                targets.add(f"{parts[0]}.{parts[1]}.{parts[2]}.255")
+            ips = {local_ip}
+            try:
+                for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                    ips.add(info[4][0])
+            except OSError:
+                pass
+            for ip_addr in ips:
+                parts = ip_addr.split(".")
+                if len(parts) == 4 and not ip_addr.startswith("127."):
+                    targets.add(f"{parts[0]}.{parts[1]}.{parts[2]}.255")
             for target in targets:
                 try:
                     sock.sendto(data, (target, PORT_DISCOVERY_UDP))

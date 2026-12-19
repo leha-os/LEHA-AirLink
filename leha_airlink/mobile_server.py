@@ -17,6 +17,7 @@ from typing import Dict, List, Optional
 from . import PORT_MOBILE_HTTP
 from .config import ConfigManager
 from .events import EventBus
+from .quick_share import QuickShareManager
 from .fs_explorer import PCFileExplorer, PhoneExplorerHub
 from .chat import ChatManager
 from .extend_display import ExtendDisplayManager
@@ -72,6 +73,7 @@ class MobileBridgeServer:
         self._bus = bus
         self._transfer = transfer
         self._web_dir = web_dir
+        self.quick_share = QuickShareManager()
         self._assets_dir = web_dir.parent / "assets"
         self._pc_explorer = pc_explorer
         self._phone_hub = phone_hub
@@ -166,6 +168,35 @@ class MobileBridgeServer:
 
             def do_GET(self) -> None:
                 parsed = urllib.parse.urlparse(self.path)
+                if parsed.path == "/logo.png":
+                    wdir = getattr(bridge, "_web_dir", None)
+                    cands = ([wdir / "logo.png", wdir.parent / "assets" / "leha_airlink.png"] if wdir else [])
+                    for cand in cands:
+                        if cand.is_file():
+                            raw = cand.read_bytes()
+                            self.send_response(200)
+                            self.send_header("Content-Type", "image/png")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+                            return
+                if parsed.path.startswith("/s/"):
+                    parts = [p for p in parsed.path.split("/") if p]
+                    if len(parts) >= 2:
+                        sid = urllib.parse.unquote(parts[1])
+                        if len(parts) >= 3 and parts[2] == "download":
+                            bridge.quick_share.stream_download(self, sid)
+                            return
+                        host_hdr = self.headers.get("Host") or ""
+                        proto_hdr = self.headers.get("X-Forwarded-Proto") or ("https" if "trycloudflare" in host_hdr else "http")
+                        base_u = f"{proto_hdr}://{host_hdr}" if host_hdr else ""
+                        code, body = bridge.quick_share.render_page(sid, base_u)
+                        self.send_response(code)
+                        self.send_header("Content-Type", "text/html; charset=utf-8")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
                 query = urllib.parse.parse_qs(parsed.query)
 
                 if parsed.path == "/favicon.ico":

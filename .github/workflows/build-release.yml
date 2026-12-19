@@ -1,4 +1,4 @@
-﻿name: Build LEHA AirLink v1.3.4
+name: Build LEHA AirLink v1.3.5
 
 on:
   workflow_dispatch:
@@ -9,19 +9,36 @@ permissions:
   contents: write
 
 jobs:
-  build-windows-exe:
+  build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install --upgrade pip pyinstaller pillow
-      - run: python -m PyInstaller --noconfirm --clean --onefile --noconsole --name "LEHA_AirLink" --icon "assets\leha_airlink.ico" --collect-submodules leha_airlink --add-data "web;web" --add-data "assets;assets" main.py
+      - name: Install build & runtime dependencies
+        run: python -m pip install --upgrade pip pyinstaller pillow pywebview bleak
+      - name: Build native LEHA_AirLink.exe
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole `
+            --name "LEHA_AirLink" `
+            --icon "assets\leha_airlink.ico" `
+            --collect-submodules leha_airlink `
+            --collect-all webview `
+            --collect-all bleak `
+            --add-data "web;web" `
+            --add-data "assets;assets" `
+            main.py
+      - name: Build Inno Setup installer
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer\leha_airlink.iss"
       - uses: actions/upload-artifact@v4
         with:
-          name: LEHA_AirLink_v1.3.4_Windows_EXE
-          path: dist/LEHA_AirLink.exe
+          name: LEHA_AirLink_v1.3.5_Windows
+          path: |
+            dist\LEHA_AirLink.exe
+            dist_setup\LEHA_AirLink_Setup.exe
           if-no-files-found: error
 
   build-android-apk:
@@ -60,34 +77,36 @@ jobs:
           else
             gradle assembleDebug --stacktrace --no-daemon
           fi
-      - run: cp android_app/app/build/outputs/apk/debug/app-debug.apk android_app/LEHA_AirLink_v1.3.4.apk
+      - run: cp android_app/app/build/outputs/apk/debug/app-debug.apk android_app/LEHA_AirLink_v1.3.5.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: LEHA_AirLink_v1.3.4_Android_APK
-          path: android_app/LEHA_AirLink_v1.3.4.apk
+          name: LEHA_AirLink_v1.3.5_Android_APK
+          path: android_app/LEHA_AirLink_v1.3.5.apk
           if-no-files-found: error
 
   publish-release:
-    needs: [build-windows-exe, build-android-apk]
+    needs: [build-windows, build-android-apk]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
-          name: LEHA_AirLink_v1.3.4_Windows_EXE
+          name: LEHA_AirLink_v1.3.5_Windows
           path: release_assets/win
       - uses: actions/download-artifact@v4
         with:
-          name: LEHA_AirLink_v1.3.4_Android_APK
+          name: LEHA_AirLink_v1.3.5_Android_APK
           path: release_assets/apk
       - run: |
-          mv release_assets/win/LEHA_AirLink.exe release_assets/LEHA_AirLink_v1.3.4.exe
-          mv release_assets/apk/LEHA_AirLink_v1.3.4.apk release_assets/LEHA_AirLink_v1.3.4.apk
+          find release_assets/win -name "LEHA_AirLink_Setup.exe" -exec cp {} release_assets/LEHA_AirLink_Setup.exe \;
+          find release_assets/win -name "LEHA_AirLink.exe" -exec cp {} release_assets/LEHA_AirLink_v1.3.5.exe \;
+          find release_assets/apk -name "LEHA_AirLink_v1.3.5.apk" -exec cp {} release_assets/LEHA_AirLink_v1.3.5.apk \;
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.4
-          name: LEHA AirLink v1.3.4
+          tag_name: v1.3.5
+          name: LEHA AirLink v1.3.5
           generate_release_notes: true
           files: |
-            release_assets/LEHA_AirLink_v1.3.4.exe
-            release_assets/LEHA_AirLink_v1.3.4.apk
+            release_assets/LEHA_AirLink_Setup.exe
+            release_assets/LEHA_AirLink_v1.3.5.exe
+            release_assets/LEHA_AirLink_v1.3.5.apk

@@ -98,6 +98,7 @@ data class TransferTaskUi(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        NearbyRadarManager.ensurePermissionsAndStart(this)
         setContent {
             val scheme = lightColorScheme(
                 primary = ColorTeal,
@@ -504,6 +505,7 @@ fun LehaAirLinkAppRoot() {
         }
         val sorted = merged.values.sortedWith(compareBy<MeshDeviceItem>({ !it.online }, { it.name.lowercase() }))
         meshDevices = sorted
+        NearbyRadarManager.onMeshSnapshot(context, sorted)
 
         // If laptop is offline and user is still on "__pc__", auto-select first online Android peer for instant P2P send
         if (!isConnected && selectedTargetId == "__pc__") {

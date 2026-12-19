@@ -395,6 +395,13 @@ class LocalAPIServer:
                     self._send_json(200, api.get_diagnostics())
                     return
 
+                if path == "/api/quick-share/list":
+                    tun = getattr(api, "_tunnel", None)
+                    tstate = tun.get_state() if tun else {}
+                    binfo = api._mobile.get_bridge_info()
+                    lan_base = f"http://{binfo.get('ip', '127.0.0.1')}:{binfo.get('port', 53412)}"
+                    self._send_json(200, {"ok": True, "items": api._mobile.quick_share.list_shares(), "public_base": tstate.get("base_url", ""), "tunnel_status": tstate.get("status", "stopped"), "lan_base": lan_base})
+                    return
                 if path == "/api/mobile/info":
                     self._send_json(200, api._mobile.get_bridge_info())
                     return
@@ -433,6 +440,33 @@ class LocalAPIServer:
             def do_POST(self) -> None:
                 parsed = urllib.parse.urlparse(self.path)
                 path = parsed.path
+                if path == "/api/quick-share/upload":
+                    try:
+                        raw_name = urllib.parse.unquote(self.headers.get("X-File-Name", "shared-file.bin"))
+                        ttl = int(self.headers.get("X-TTL-Seconds", "0") or "0")
+                        slug = urllib.parse.unquote(self.headers.get("X-Custom-Slug", ""))
+                        want_tunnel = self.headers.get("X-Start-Tunnel", "1") == "1"
+                        clen = int(self.headers.get("Content-Length", "0") or "0")
+                        rec = api._mobile.quick_share.create_from_stream(raw_name, self.rfile, clen, ttl_seconds=ttl, custom_slug=slug)
+                        tun = getattr(api, "_tunnel", None)
+                        if want_tunnel and tun and not tun.get_state().get("active"):
+                            if hasattr(tun, "start_tunnel"):
+                                tun.start_tunnel()
+                            elif hasattr(tun, "start"):
+                                tun.start()
+                        tstate = tun.get_state() if tun else {}
+                        binfo = api._mobile.get_bridge_info()
+                        lan_base = f"http://{binfo.get('ip', '127.0.0.1')}:{binfo.get('port', 53412)}"
+                        pub_base = tstate.get("base_url", "")
+                        self._send_json(200, {"ok": True, "item": rec, "lan_url": f"{lan_base}/s/{rec['id']}", "public_url": f"{pub_base}/s/{rec['id']}" if pub_base else "", "tunnel_status": tstate.get("status", "stopped")})
+                    except Exception as exc:
+                        self._send_json(400, {"ok": False, "error": str(exc)})
+                    return
+                if path == "/api/quick-share/delete":
+                    body = self._read_json()
+                    api._mobile.quick_share.delete(str(body.get("id", "")))
+                    self._send_json(200, {"ok": True, "items": api._mobile.quick_share.list_shares()})
+                    return
                 query = urllib.parse.parse_qs(parsed.query)
 
                 try:

@@ -17,6 +17,7 @@ from . import __app_name__, __version__
 from .api_server import LocalAPIServer
 from .chat import ChatManager
 from .config import ConfigManager
+from .ble_nearby import BleNearbyScanner
 from .discovery import PeerDiscovery
 from .events import EventBus
 from .extend_display import ExtendDisplayManager
@@ -405,6 +406,54 @@ def _build_chromium_app_cmd(runtime: str, url: str, profile_dir: Path) -> List[s
     ]
 
 
+
+def _wait_local_http_ready(port: int, timeout: float = 5.0) -> None:
+    import socket as _sock
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        s = _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM)
+        s.settimeout(0.25)
+        try:
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                return
+        except OSError:
+            pass
+        finally:
+            try:
+                s.close()
+            except OSError:
+                pass
+        time.sleep(0.1)
+
+
+def _show_windows_nearby_toast(title: str, body: str) -> None:
+    if os.name != "nt":
+        return
+    def _send() -> None:
+        try:
+            t_esc = title.replace("'", "''")
+            b_esc = body.replace("'", "''")
+            ps = (
+                "Add-Type -AssemblyName System.Windows.Forms;"
+                "$n = New-Object System.Windows.Forms.NotifyIcon;"
+                "$n.Icon = [System.Drawing.SystemIcons]::Information;"
+                "$n.Visible = $true;"
+                f"$n.ShowBalloonTip(4500, '{t_esc}', '{b_esc}', [System.Windows.Forms.ToolTipIcon]::Info);"
+                "Start-Sleep -Milliseconds 4800; $n.Dispose()"
+            )
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            subprocess.Popen(
+                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                startupinfo=si,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            pass
+    threading.Thread(target=_send, daemon=True).start()
+
+
 class LehaAirLinkApp:
     """Manages lifecycle of all network daemons and desktop presentation window."""
 
@@ -453,6 +502,7 @@ class LehaAirLinkApp:
                 online=True,
                 remote_screen_active=bool(msg.get("remote_screen_active", False)),
             )
+            self._notify_nearby(did, name, dtype, ip=ip, via="Wi-Fi")
 
         def _on_peer_seen(peer: dict) -> None:
             self.mesh.upsert_device(
@@ -465,6 +515,8 @@ class LehaAirLinkApp:
                 mac=peer.get("mac", ""),
                 online=bool(peer.get("online", True)),
             )
+            if peer.get("online", True):
+                self._notify_nearby(peer.get("device_id", ""), peer.get("name", "PC"), "pc", ip=peer.get("ip", ""), via="Wi-Fi")
 
         self.discovery = PeerDiscovery(
             self.config,
@@ -511,9 +563,46 @@ class LehaAirLinkApp:
             on_focus_window=self.focus_or_reopen_window,
         )
         self._ui_proc: Optional[subprocess.Popen] = None
+        self._ui_launched_at: float = 0.0
+        self._nearby_seen: dict = {}
+        self._nearby_alerts: list = []
+        self.ble_radar = BleNearbyScanner(self._on_ble_nearby)
+
+    def _notify_nearby(self, device_id: str, name: str, device_type: str, ip: str = "", via: str = "Wi-Fi", rssi=None) -> None:
+        if not device_id or device_id == self.config.get("device_id"):
+            return
+        now = time.time()
+        last = self._nearby_seen.get(device_id, 0.0)
+        self._nearby_seen[device_id] = now
+        if now - last < 45.0:
+            return
+        alert = {
+            "device_id": device_id,
+            "name": name or "Thiết bị LEHA AirLink",
+            "device_type": device_type,
+            "ip": ip,
+            "via": via,
+            "rssi": rssi,
+            "ts": now,
+        }
+        self._nearby_alerts = ([alert] + self._nearby_alerts)[:15]
+        self.bus.publish("peer_nearby_alert", alert)
+        sub = f"Phát hiện ở gần qua {via}" + (f" ({ip})" if ip else "")
+        _show_windows_nearby_toast(f"LEHA AirLink • {alert['name']}", sub)
+
+    def _on_ble_nearby(self, info: dict) -> None:
+        self._notify_nearby(
+            device_id=info.get("device_id", ""),
+            name=info.get("name", "Android"),
+            device_type=info.get("device_type", "phone"),
+            ip=info.get("ip", ""),
+            via=info.get("via", "Bluetooth BLE"),
+            rssi=info.get("rssi"),
+        )
 
     def start_services(self) -> str:
         self.discovery.start()
+        self.ble_radar.start()
         self.transfer.start()
         self.chat.start()
         self.mobile.start()
@@ -521,6 +610,7 @@ class LehaAirLinkApp:
         self.mesh.start()
         self.offline_queue.start()
         port = self.api.start()
+        _wait_local_http_ready(port)
         self._url = f"http://127.0.0.1:{port}"
         if self._initial_share_paths:
             self.api.enqueue_shared_paths(self._initial_share_paths)
@@ -545,6 +635,7 @@ class LehaAirLinkApp:
         self.clipboard.stop()
         self.mobile.stop()
         self.transfer.stop()
+        self.ble_radar.stop()
         self.discovery.stop()
         self.chat.stop()
         self.api.stop()
@@ -571,10 +662,13 @@ class LehaAirLinkApp:
 
         while not self._stop_event.is_set():
             if self._ui_proc is not None and self._ui_proc.poll() is not None:
-                if not self.config.get("keep_background_service", False):
+                if time.monotonic() - self._ui_launched_at < 6.0:
+                    self._ui_proc = None
+                elif not self.config.get("keep_background_service", False):
                     self.shutdown()
                     break
-                self._ui_proc = None
+                else:
+                    self._ui_proc = None
             self._stop_event.wait(0.5)
 
     def _open_window(self, url: str) -> None:
@@ -604,7 +698,7 @@ class LehaAirLinkApp:
             webview.start()
             self.shutdown()
             return
-        except ImportError:
+        except Exception:
             pass
 
         runtime = _resolve_app_runtime()
@@ -612,6 +706,7 @@ class LehaAirLinkApp:
             profile_dir = _prepare_isolated_runtime_profile()
             cmd = _build_chromium_app_cmd(runtime, url, profile_dir)
             try:
+                self._ui_launched_at = time.monotonic()
                 self._ui_proc = subprocess.Popen(cmd)
                 relaunch_cmd = (
                     f'"{sys.executable}"'
