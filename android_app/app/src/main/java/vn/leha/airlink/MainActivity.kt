@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -394,6 +395,7 @@ fun LehaAirLinkAppRoot() {
     var manualMacDraft by remember { mutableStateOf(pcMac) }
     var confirmPowerAction by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showAppInfoModal by remember { mutableStateOf(false) }
+    var showQuickLinksModal by remember { mutableStateOf((context as? Activity)?.intent?.getBooleanExtra("open_quick_links", false) == true) }
     var localDeviceName by remember { mutableStateOf(LanBridgeClient.getLocalDeviceName(context)) }
     var localWifiIp by remember { mutableStateOf(LanBridgeClient.getLocalWifiIp()) }
     var showRenameDeviceModal by remember { mutableStateOf(false) }
@@ -737,6 +739,34 @@ fun LehaAirLinkAppRoot() {
     val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) uploadUrisFast(uris, null)
     }
+    var pendingTouchPeer by remember { mutableStateOf<MeshDeviceItem?>(null) }
+    val touchBeamPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val peer = pendingTouchPeer
+        if (uris.isNotEmpty() && peer != null) {
+            selectedTargetId = peer.deviceId
+            uploadUrisFast(uris, null)
+        }
+    }
+    val touchEngine = remember(context) {
+        val act = context as? Activity
+        if (act != null) {
+            ProximityTouchEngine(
+                activity = act,
+                scope = scope,
+                peersProvider = { meshDevices },
+                onBeamLocked = { peer ->
+                    selectedTargetId = peer.deviceId
+                    pendingTouchPeer = peer
+                }
+            )
+        } else null
+    }
+    val touchBeamState = touchEngine?.state?.collectAsState()?.value ?: TouchBeamUiState()
+    DisposableEffect(touchEngine) {
+        touchEngine?.start()
+        onDispose { touchEngine?.stop() }
+    }
+
     val anyFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) uploadUrisFast(uris, null)
     }
@@ -819,6 +849,26 @@ fun LehaAirLinkAppRoot() {
                         }
                     }
                     Spacer(Modifier.width(8.dp))
+                    OutlinedIconButton(
+                        onClick = { showQuickLinksModal = true },
+                        modifier = Modifier.size(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ColorBorder),
+                        colors = IconButtonDefaults.outlinedIconButtonColors(containerColor = ColorMintBg, contentColor = ColorTeal)
+                    ) {
+                        Icon(Icons.Outlined.Link, contentDescription = "Instant Share & Dropzone", modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    OutlinedIconButton(
+                        onClick = { touchEngine?.triggerManualBeam() },
+                        modifier = Modifier.size(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ColorBorder),
+                        colors = IconButtonDefaults.outlinedIconButtonColors(containerColor = ColorCard, contentColor = ColorTeal)
+                    ) {
+                        Icon(Icons.Outlined.Bolt, contentDescription = "Head-to-Head Touch Beam", modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
                     OutlinedIconButton(
                         onClick = { showAppInfoModal = true },
                         modifier = Modifier.size(38.dp),
@@ -1950,6 +2000,21 @@ fun LehaAirLinkAppRoot() {
     }
 
     // 3B. App Info, Diagnostics & MIT License Modal
+    if (showQuickLinksModal) {
+        AndroidQuickLinkDialog(onDismiss = { showQuickLinksModal = false })
+    }
+
+    HeadToHeadTouchOverlay(
+        uiState = touchBeamState,
+        actionLabel = if (touchBeamState.peer != null && !touchBeamState.incoming) "Choose Files to Beam" else "",
+        onActionClick = {
+            pendingTouchPeer = touchBeamState.peer
+            touchBeamPicker.launch(arrayOf("*/*"))
+            touchEngine?.markCompleted("Transfer started to ${touchBeamState.peer?.name ?: "peer"}")
+        },
+        onDismiss = { touchEngine?.dismiss() }
+    )
+
     if (showAppInfoModal) {
         AppInfoAndLicenseDialog(
             localIp = localWifiIp,

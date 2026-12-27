@@ -31,6 +31,10 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -38,6 +42,25 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Enables direct Android-to-Android discovery, MediaStore auto-gallery receiving,
  * full storage CRUD, direct Flow Chat synchronization, and screen casting with zero PC required.
  */
+
+data class PhoneQuickSendItem(
+    val slug: String,
+    val uris: List<Uri>,
+    val names: List<String>,
+    val totalBytes: Long,
+    val expiresAtMs: Long,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+data class PhoneDropzoneItem(
+    val slug: String,
+    val title: String,
+    val pin: String,
+    val expiresAtMs: Long,
+    val receivedCount: Int = 0,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
 object PhoneFileServer {
     const val PORT_HTTP = 53413
     private const val PORT_UDP = 53410
@@ -52,6 +75,49 @@ object PhoneFileServer {
     private val pool = Executors.newCachedThreadPool()
 
     private val discoveredAndroidPeers = ConcurrentHashMap<String, Pair<MeshDeviceItem, Long>>()
+    private val quickSendLinks = ConcurrentHashMap<String, PhoneQuickSendItem>()
+    private val dropzones = ConcurrentHashMap<String, PhoneDropzoneItem>()
+    private val _incomingTouchBeam = MutableStateFlow<MeshDeviceItem?>(null)
+    val incomingTouchBeam: StateFlow<MeshDeviceItem?> = _incomingTouchBeam.asStateFlow()
+
+    fun createQuickSendLink(context: Context, uris: List<Uri>, ttlSeconds: Long = 3600L): PhoneQuickSendItem {
+        appContext = context.applicationContext
+        val slug = UUID.randomUUID().toString().replace("-", "").take(7)
+        val names = uris.map { LanBridgeClient.resolveDisplayName(context, it) }
+        val total = uris.sumOf { maxOf(0L, LanBridgeClient.resolveFileSize(context, it)) }
+        val exp = if (ttlSeconds > 0L) System.currentTimeMillis() + ttlSeconds * 1000L else 0L
+        val entry = PhoneQuickSendItem(slug, uris, names, total, exp)
+        quickSendLinks[slug] = entry
+        return entry
+    }
+
+    fun listQuickSendLinks(): List<PhoneQuickSendItem> =
+        quickSendLinks.values.sortedByDescending { it.createdAtMs }
+
+    fun removeQuickSendLink(slug: String) {
+        quickSendLinks.remove(slug)
+    }
+
+    fun createPhoneDropzone(context: Context, title: String = "Instant Dropzone", ttlSeconds: Long = 3600L, pin: String = ""): PhoneDropzoneItem {
+        appContext = context.applicationContext
+        val slug = UUID.randomUUID().toString().replace("-", "").take(7)
+        val exp = if (ttlSeconds > 0L) System.currentTimeMillis() + ttlSeconds * 1000L else 0L
+        val dz = PhoneDropzoneItem(slug, title.ifBlank { "Instant Dropzone" }, pin.trim(), exp, 0)
+        dropzones[slug] = dz
+        return dz
+    }
+
+    fun listPhoneDropzones(): List<PhoneDropzoneItem> =
+        dropzones.values.sortedByDescending { it.createdAtMs }
+
+    fun removePhoneDropzone(slug: String) {
+        dropzones.remove(slug)
+    }
+
+    fun buildPhoneShareUrl(path: String): String {
+        val ip = LanBridgeClient.getLocalWifiIp()
+        return if (ip.isBlank()) "" else "http://$ip:$PORT_HTTP$path"
+    }
     private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
     private val VIDEO_EXTS = setOf("mp4", "mov", "m4v", "mkv", "webm", "avi", "3gp")
 
@@ -188,7 +254,7 @@ object PhoneFileServer {
                     put("name", deviceDisplayName())
                     put("device_type", currentDeviceType())
                     put("port", PORT_HTTP)
-                    put("version", "1.3.0")
+                    put("version", "1.4.0")
                     put("agent_active", true)
                     put("storage_ready", hasAllFilesPermission())
                     put("remote_screen_active", AndroidScreenCaster.isCasting())
@@ -321,11 +387,19 @@ object PhoneFileServer {
                 val rawTarget = reqParts[1]
 
                 var contentLength = 0L
+                var headerFileName = ""
+                var headerDropzonePin = ""
                 for (i in 1 until lines.size) {
                     val ln = lines[i]
                     val sep = ln.indexOf(':')
-                    if (sep > 0 && ln.substring(0, sep).trim().equals("Content-Length", ignoreCase = true)) {
-                        contentLength = ln.substring(sep + 1).trim().toLongOrNull() ?: 0L
+                    if (sep > 0) {
+                        val hk = ln.substring(0, sep).trim()
+                        val hv = ln.substring(sep + 1).trim()
+                        when {
+                            hk.equals("Content-Length", ignoreCase = true) -> contentLength = hv.toLongOrNull() ?: 0L
+                            hk.equals("X-File-Name", ignoreCase = true) -> headerFileName = runCatching { URLDecoder.decode(hv, "UTF-8") }.getOrDefault(hv)
+                            hk.equals("X-Dropzone-Pin", ignoreCase = true) -> headerDropzonePin = hv
+                        }
                     }
                 }
 
@@ -342,7 +416,7 @@ object PhoneFileServer {
                             put("name", deviceDisplayName())
                             put("device_type", currentDeviceType())
                             put("port", PORT_HTTP)
-                            put("version", "1.3.0")
+                            put("version", "1.4.0")
                             put("writable", hasAllFilesPermission())
                             put("storage_ready", hasAllFilesPermission())
                             put("remote_screen_active", AndroidScreenCaster.isCasting())
@@ -467,6 +541,30 @@ object PhoneFileServer {
                         handleAndroidMjpegStream(out)
                     method == "POST" && path == "/api/remote/input" ->
                         handleAndroidRemoteInput(input, out, contentLength)
+                    method == "POST" && path == "/api/touch/beam" -> {
+                        val body = try { JSONObject(String(readBodyBytes(input, contentLength), Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
+                        val pid = body.optString("device_id", "")
+                        if (pid.isNotBlank() && pid != currentDeviceId()) {
+                            val peer = MeshDeviceItem(
+                                deviceId = pid,
+                                name = body.optString("name", remoteIp),
+                                deviceType = body.optString("device_type", "phone"),
+                                ip = remoteIp,
+                                agentPort = body.optInt("port", PORT_HTTP),
+                                mac = "",
+                                online = true,
+                                isSelf = false,
+                                remoteScreenActive = false
+                            )
+                            registerDirectPeer(peer)
+                            _incomingTouchBeam.value = peer
+                        }
+                        sendJson(out, 200, JSONObject().put("ok", true).put("name", deviceDisplayName()))
+                    }
+                    method == "GET" && path.startsWith("/s/") -> handleQuickSendGet(out, path)
+                    method == "GET" && path.startsWith("/r/") -> handleDropzoneGet(out, path)
+                    (method == "POST" || method == "PUT") && path.startsWith("/r/") && path.endsWith("/upload") ->
+                        handleDropzoneUpload(input, out, path, headerFileName, headerDropzonePin, contentLength, remoteIp)
                     else -> sendJson(out, 404, JSONObject().put("ok", false).put("error", "Not found"))
                 }
             } catch (_: Exception) {
@@ -910,6 +1008,156 @@ object PhoneFileServer {
             else -> false
         }
         sendJson(out, if (ok) 200 else 400, JSONObject().put("ok", ok))
+    }
+
+    private fun sendHtml(out: OutputStream, status: Int, htmlText: String) {
+        val body = htmlText.toByteArray(Charsets.UTF_8)
+        val header = "HTTP/1.1 $status OK\r\n" +
+            "Content-Type: text/html; charset=utf-8\r\n" +
+            "Content-Length: ${body.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(header.toByteArray(Charsets.UTF_8))
+        out.write(body)
+        out.flush()
+    }
+
+    private fun escapeHtml(raw: String): String =
+        raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+    private fun handleQuickSendGet(out: OutputStream, path: String) {
+        val parts = path.split("/").filter { it.isNotBlank() }
+        if (parts.size < 2) {
+            sendHtml(out, 404, "<h1>Link not found</h1>")
+            return
+        }
+        val slug = parts[1]
+        val entry = quickSendLinks[slug]
+        if (entry == null || (entry.expiresAtMs > 0L && System.currentTimeMillis() > entry.expiresAtMs)) {
+            sendHtml(out, 410, "<!doctype html><html><body style=\"background:#07111f;color:#f1f5f9;font-family:sans-serif;padding:32px;text-align:center\"><h2>LEHA AirLink</h2><p>This shared link has expired or been revoked.</p></body></html>")
+            return
+        }
+        if (parts.size >= 4 && parts[2] == "file") {
+            val idx = parts[3].toIntOrNull() ?: -1
+            val ctx = appContext
+            if (ctx == null || idx !in entry.uris.indices) {
+                sendJson(out, 404, JSONObject().put("ok", false).put("error", "File not found"))
+                return
+            }
+            val uri = entry.uris[idx]
+            val fname = entry.names.getOrElse(idx) { "file.bin" }
+            val size = LanBridgeClient.resolveFileSize(ctx, uri)
+            val safeAscii = fname.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val encName = URLEncoder.encode(fname, "UTF-8").replace("+", "%20")
+            val hdr = StringBuilder()
+                .append("HTTP/1.1 200 OK\r\n")
+                .append("Content-Type: ${mimeFromExt(fname)}\r\n")
+                .append("Content-Disposition: attachment; filename=\"$safeAscii\"; filename*=UTF-8''$encName\r\n")
+            if (size >= 0L) hdr.append("Content-Length: $size\r\n")
+            hdr.append("Connection: close\r\n\r\n")
+            out.write(hdr.toString().toByteArray(Charsets.UTF_8))
+            ctx.contentResolver.openInputStream(uri)?.use { rawIn ->
+                BufferedInputStream(rawIn, 262144).use { inp ->
+                    val buf = ByteArray(262144)
+                    var n: Int
+                    while (inp.read(buf).also { n = it } != -1) {
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            out.flush()
+            return
+        }
+
+        val rows = StringBuilder()
+        for (i in entry.uris.indices) {
+            val name = escapeHtml(entry.names.getOrElse(i) { "File ${i + 1}" })
+            rows.append("<div style=\"display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:rgba(2,10,24,.6);border:1px solid rgba(148,163,184,.2);margin-bottom:8px\">")
+            rows.append("<span style=\"font-weight:600;word-break:break-word\">$name</span>")
+            rows.append("<a href=\"/s/$slug/file/$i\" style=\"background:linear-gradient(135deg,#14b8a6,#0ea5e9);color:#041322;text-decoration:none;font-weight:700;padding:9px 16px;border-radius:10px;white-space:nowrap\">Download</a></div>")
+        }
+        val htmlDoc = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>LEHA AirLink — Instant Download</title></head>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;font-family:system-ui,sans-serif;background:radial-gradient(circle at 50% 0%,#0f3654,#07111f 70%);color:#f1f5f9">
+<main style="width:100%;max-width:620px;background:rgba(13,27,48,.94);border:1px solid rgba(148,163,184,.2);border-radius:20px;padding:24px">
+<div style="font-size:12px;color:#38bdf8;font-weight:700;letter-spacing:.06em;text-transform:uppercase">by LEHA · Direct Mobile Share</div>
+<h1 style="margin:4px 0 8px;font-size:26px">LEHA AirLink</h1>
+<p style="margin:0 0 18px;color:#94a3b8;font-size:14px">Shared directly from ${escapeHtml(deviceDisplayName())} — tap Download on any browser.</p>
+$rows
+<div style="margin-top:16px;font-size:12px;color:#64748b">Copyright © 2026 Le Ha · LEHA AirLink v1.4.0</div>
+</main></body></html>"""
+        sendHtml(out, 200, htmlDoc)
+    }
+
+    private fun handleDropzoneGet(out: OutputStream, path: String) {
+        val parts = path.split("/").filter { it.isNotBlank() }
+        val slug = parts.getOrNull(1) ?: ""
+        val dz = dropzones[slug]
+        if (dz == null || (dz.expiresAtMs > 0L && System.currentTimeMillis() > dz.expiresAtMs)) {
+            sendHtml(out, 410, "<!doctype html><html><body style=\"background:#07111f;color:#f1f5f9;font-family:sans-serif;padding:32px;text-align:center\"><h2>LEHA AirLink</h2><p>This Dropzone has expired or closed.</p></body></html>")
+            return
+        }
+        val pinField = if (dz.pin.isNotBlank()) "<input id=\"pin\" type=\"password\" placeholder=\"Enter PIN\" style=\"width:100%;padding:10px;border-radius:10px;border:1px solid rgba(148,163,184,.25);background:#07111f;color:#f1f5f9;margin-bottom:12px\"/>" else ""
+        val htmlDoc = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Send to ${escapeHtml(dz.title)} — LEHA AirLink</title></head>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;font-family:system-ui,sans-serif;background:radial-gradient(circle at 50% 0%,#0f3654,#07111f 70%);color:#f1f5f9">
+<main style="width:100%;max-width:620px;background:rgba(13,27,48,.94);border:1px solid rgba(148,163,184,.2);border-radius:20px;padding:24px">
+<div style="font-size:12px;color:#38bdf8;font-weight:700;letter-spacing:.06em;text-transform:uppercase">by LEHA · Instant Dropzone</div>
+<h1 style="margin:4px 0 8px;font-size:26px">${escapeHtml(dz.title)}</h1>
+<p style="margin:0 0 16px;color:#94a3b8;font-size:14px">Upload files at full speed straight to ${escapeHtml(deviceDisplayName())} — no compression, no app install.</p>
+$pinField
+<label style="display:block;text-align:center;padding:32px 16px;border-radius:16px;border:2px dashed rgba(56,189,248,.45);background:rgba(2,10,24,.55);cursor:pointer">
+<input id="files" type="file" multiple style="display:none"/>
+<div style="font-size:16px;font-weight:700">Tap to choose files or photos</div>
+<div style="font-size:12.5px;color:#94a3b8;margin-top:6px">Direct full-speed transfer straight into Gallery &amp; Downloads</div>
+</label>
+<div id="q" style="margin-top:14px;display:grid;gap:8px"></div>
+<script>
+const inp=document.getElementById("files"),q=document.getElementById("q");
+inp.onchange=async()=>{for(const f of Array.from(inp.files||[])){await new Promise(res=>{
+const row=document.createElement("div");row.style="padding:10px 12px;border-radius:10px;background:rgba(2,10,24,.65);border:1px solid rgba(148,163,184,.2);font-size:13px";
+row.textContent=f.name+" — 0%";q.prepend(row);
+const x=new XMLHttpRequest();const t0=performance.now();x.open("POST","/r/$slug/upload",true);
+x.setRequestHeader("X-File-Name",encodeURIComponent(f.name));
+const p=document.getElementById("pin");if(p&&p.value)x.setRequestHeader("X-Dropzone-Pin",p.value);
+x.upload.onprogress=e=>{if(e.lengthComputable){const pct=Math.round(e.loaded*100/e.total);const mb=((e.loaded/1048576)/Math.max(.05,(performance.now()-t0)/1000)).toFixed(1);row.textContent=f.name+" — "+pct+"% ("+mb+" MB/s)";}};
+x.onload=()=>{row.textContent=f.name+(x.status>=200&&x.status<300?" — Sent!":" — Failed ("+x.status+")");res();};
+x.onerror=()=>{row.textContent=f.name+" — Network error";res();};x.send(f);});}inp.value="";};
+</script></main></body></html>"""
+        sendHtml(out, 200, htmlDoc)
+    }
+
+    private fun handleDropzoneUpload(
+        input: InputStream,
+        out: OutputStream,
+        path: String,
+        headerFileName: String,
+        headerPin: String,
+        contentLength: Long,
+        remoteIp: String
+    ) {
+        val parts = path.split("/").filter { it.isNotBlank() }
+        val slug = parts.getOrNull(1) ?: ""
+        val dz = dropzones[slug]
+        val ctx = appContext
+        if (dz == null || ctx == null || (dz.expiresAtMs > 0L && System.currentTimeMillis() > dz.expiresAtMs)) {
+            sendJson(out, 410, JSONObject().put("ok", false).put("error", "Dropzone expired"))
+            return
+        }
+        if (dz.pin.isNotBlank() && dz.pin != headerPin.trim()) {
+            sendJson(out, 403, JSONObject().put("ok", false).put("error", "Invalid PIN"))
+            return
+        }
+        val safeName = sanitizeName(headerFileName.ifBlank { "dropzone_${System.currentTimeMillis()}.bin" })
+        try {
+            val savedLabel = saveIncomingToMediaStore(ctx, safeName, input, contentLength)
+            dropzones[slug] = dz.copy(receivedCount = dz.receivedCount + 1)
+            OfflineOutboxManager.showTransferNotification(ctx, "Dropzone: ${dz.title}", "Saved $savedLabel from $remoteIp")
+            sendJson(out, 200, JSONObject().put("ok", true).put("saved_as", savedLabel))
+        } catch (ex: Exception) {
+            sendJson(out, 500, JSONObject().put("ok", false).put("error", ex.message ?: "Write failed"))
+        }
     }
 
     private fun sendJson(out: OutputStream, status: Int, obj: JSONObject) {

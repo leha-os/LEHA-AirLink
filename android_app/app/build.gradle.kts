@@ -11,8 +11,8 @@ android {
         applicationId = "vn.leha.airlink"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.3.0"
+        versionCode = 140
+        versionName = "1.4.0"
     }
 
     buildFeatures {

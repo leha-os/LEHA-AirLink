@@ -563,12 +563,13 @@ def set_windows_startup(enabled: bool, minimized: bool = False) -> Tuple[bool, s
 
         key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
         app_root = Path(__file__).resolve().parent.parent
-        vbs_launcher = app_root / "LEHA_AirLink.vbs"
-        if vbs_launcher.exists():
-            cmd = f'wscript.exe "{vbs_launcher}"'
+        flag = " --minimized" if minimized else ""
+        if getattr(sys, "frozen", False):
+            cmd = f'"{sys.executable}"{flag}'
+        elif (app_root / "LEHA_AirLink.vbs").exists() and not minimized:
+            cmd = f'wscript.exe "{app_root / "LEHA_AirLink.vbs"}"'
         else:
             main_py = app_root / "main.py"
-            flag = " --minimized" if minimized else ""
             cmd = f'"{sys.executable}" "{main_py}"{flag}'
 
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
@@ -607,10 +608,10 @@ def set_windows_share_menu(enabled: bool, app_root: Optional[Path] = None) -> Tu
         root = app_root or Path(__file__).resolve().parent.parent
         icon_path = root / "assets" / "leha_airlink.ico"
         share_vbs = root / "Share_Handler.vbs"
-        if share_vbs.exists():
-            cmd = f'wscript.exe "{share_vbs}" "%1"'
-        elif getattr(sys, "frozen", False):
+        if getattr(sys, "frozen", False):
             cmd = f'"{sys.executable}" --share "%1"'
+        elif share_vbs.exists():
+            cmd = f'wscript.exe "{share_vbs}" "%1"'
         else:
             cmd = f'"{sys.executable}" "{root / "main.py"}" --share "%1"'
 
@@ -623,8 +624,8 @@ def set_windows_share_menu(enabled: bool, app_root: Optional[Path] = None) -> Tu
         if enabled:
             for reg_path in shell_roots:
                 with winreg.CreateKey(winreg.HKEY_CURRENT_USER, reg_path) as k:
-                    winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "Gửi nhanh qua LEHA AirLink")
-                    winreg.SetValueEx(k, "MUIVerb", 0, winreg.REG_SZ, "Gửi nhanh qua LEHA AirLink")
+                    winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "Send with LEHA AirLink")
+                    winreg.SetValueEx(k, "MUIVerb", 0, winreg.REG_SZ, "Send with LEHA AirLink")
                     if icon_path.exists():
                         winreg.SetValueEx(k, "Icon", 0, winreg.REG_SZ, str(icon_path))
                 with winreg.CreateKey(winreg.HKEY_CURRENT_USER, reg_path + r"\command") as ck:

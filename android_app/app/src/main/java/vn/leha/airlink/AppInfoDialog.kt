@@ -43,15 +43,15 @@ private val InfoMuted = Color(0xFF475569)
 private val InfoEmerald = Color(0xFF0F766E)
 private val InfoMint = Color(0xFFE6F4F1)
 
-private const val MIT_LICENSE_TEXT = """MIT License
+private const val Apache-2.0_LICENSE_TEXT = """Apache License 2.0
 
-Copyright (c) 2026 LEHA
+Copyright © 2026 Le Ha
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIApache-2.0ED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
 
 /** Render a crisp QR code bitmap using ZXing Core. */
 fun generateQrBitmap(content: String, sizePx: Int = 512): Bitmap? {
@@ -151,7 +151,7 @@ fun AppInfoAndLicenseDialog(
                             color = InfoInk
                         )
                         Text(
-                            text = "Phiên bản 1.3.0 (Build 5) · Android",
+                            text = "Phiên bản 1.4.0 (Build 5) · Android",
                             fontSize = 12.5.sp,
                             color = InfoEmerald,
                             fontWeight = FontWeight.SemiBold
@@ -173,7 +173,7 @@ fun AppInfoAndLicenseDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         InfoSpecRow("Chủ sở hữu", "LEHA")
-                        InfoSpecRow("Giấy phép", "MIT License (Copyright 2026 LEHA)")
+                        InfoSpecRow("Giấy phép", "Apache License 2.0 (Copyright 2026 LEHA)")
                         InfoSpecRow("Gói ứng dụng", "vn.leha.airlink")
                         InfoSpecRow("Giao thức", "LEHA-LINK/1.0 (UDP 53410 · TCP 53413)")
                     }
@@ -225,7 +225,7 @@ fun AppInfoAndLicenseDialog(
                     }
                 }
 
-                // MIT License expandable section
+                // Apache License 2.0 expandable section
                 OutlinedButton(
                     onClick = { showFullLicense = !showFullLicense },
                     modifier = Modifier.fillMaxWidth().height(42.dp),
@@ -236,7 +236,7 @@ fun AppInfoAndLicenseDialog(
                     Icon(Icons.Outlined.Gavel, contentDescription = null, modifier = Modifier.size(16.dp), tint = InfoEmerald)
                     Spacer(Modifier.width(7.dp))
                     Text(
-                        if (showFullLicense) "Ẩn nội dung giấy phép MIT" else "Xem toàn văn giấy phép MIT",
+                        if (showFullLicense) "Ẩn nội dung giấy phép Apache-2.0" else "Xem toàn văn giấy phép Apache-2.0",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -250,7 +250,7 @@ fun AppInfoAndLicenseDialog(
                         border = BorderStroke(1.dp, InfoBorder)
                     ) {
                         Text(
-                            text = MIT_LICENSE_TEXT,
+                            text = Apache-2.0_LICENSE_TEXT,
                             fontSize = 11.sp,
                             lineHeight = 16.sp,
                             color = InfoMuted,

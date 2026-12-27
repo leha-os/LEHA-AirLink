@@ -400,7 +400,33 @@ class LocalAPIServer:
                     tstate = tun.get_state() if tun else {}
                     binfo = api._mobile.get_bridge_info()
                     lan_base = f"http://{binfo.get('ip', '127.0.0.1')}:{binfo.get('port', 53412)}"
-                    self._send_json(200, {"ok": True, "items": api._mobile.quick_share.list_shares(), "public_base": tstate.get("base_url", ""), "tunnel_status": tstate.get("status", "stopped"), "lan_base": lan_base})
+                    pub_base = tstate.get("base_url", "")
+                    active_base = pub_base or lan_base
+                    shares = []
+                    for it in api._mobile.quick_share.list_shares():
+                        link = f"{active_base}/s/{it['id']}"
+                        it["url"] = link
+                        it["lan_url"] = f"{lan_base}/s/{it['id']}"
+                        it["public_url"] = f"{pub_base}/s/{it['id']}" if pub_base else ""
+                        it["qr_svg"] = api._mobile.quick_share.build_qr_svg(link)
+                        shares.append(it)
+                    dropzones = []
+                    for dz in api._mobile.quick_share.list_dropzones():
+                        link = f"{active_base}/r/{dz['id']}"
+                        dz["url"] = link
+                        dz["lan_url"] = f"{lan_base}/r/{dz['id']}"
+                        dz["public_url"] = f"{pub_base}/r/{dz['id']}" if pub_base else ""
+                        dz["qr_svg"] = api._mobile.quick_share.build_qr_svg(link)
+                        dropzones.append(dz)
+                    self._send_json(200, {
+                        "ok": True,
+                        "items": shares,
+                        "dropzones": dropzones,
+                        "public_base": pub_base,
+                        "tunnel_status": tstate.get("status", "stopped"),
+                        "tunnel_error": tstate.get("error", ""),
+                        "lan_base": lan_base,
+                    })
                     return
                 if path == "/api/mobile/info":
                     self._send_json(200, api._mobile.get_bridge_info())
@@ -447,7 +473,8 @@ class LocalAPIServer:
                         slug = urllib.parse.unquote(self.headers.get("X-Custom-Slug", ""))
                         want_tunnel = self.headers.get("X-Start-Tunnel", "1") == "1"
                         clen = int(self.headers.get("Content-Length", "0") or "0")
-                        rec = api._mobile.quick_share.create_from_stream(raw_name, self.rfile, clen, ttl_seconds=ttl, custom_slug=slug)
+                        pin = urllib.parse.unquote(self.headers.get("X-Share-Pin", ""))
+                        rec = api._mobile.quick_share.create_from_stream(raw_name, self.rfile, clen, ttl_seconds=ttl, custom_slug=slug, pin=pin)
                         tun = getattr(api, "_tunnel", None)
                         if want_tunnel and tun and not tun.get_state().get("active"):
                             if hasattr(tun, "start_tunnel"):
@@ -462,10 +489,89 @@ class LocalAPIServer:
                     except Exception as exc:
                         self._send_json(400, {"ok": False, "error": str(exc)})
                     return
+                if path == "/api/quick-share/from-paths":
+                    try:
+                        body = self._read_json()
+                        paths = [str(p) for p in (body.get("paths") or []) if p]
+                        ttl = int(body.get("ttl_seconds", 3600) or 0)
+                        slug = str(body.get("custom_slug", "") or "")
+                        pin = str(body.get("pin", "") or "")
+                        want_tunnel = bool(body.get("start_tunnel", True))
+                        rec = api._mobile.quick_share.create_from_paths(paths, ttl_seconds=ttl, custom_slug=slug, pin=pin)
+                        tun = getattr(api, "_tunnel", None)
+                        if want_tunnel and tun and not tun.get_state().get("active"):
+                            tun.start_tunnel()
+                        tstate = tun.get_state() if tun else {}
+                        binfo = api._mobile.get_bridge_info()
+                        lan_base = f"http://{binfo.get('ip', '127.0.0.1')}:{binfo.get('port', 53412)}"
+                        pub_base = tstate.get("base_url", "")
+                        active_url = f"{pub_base}/s/{rec['id']}" if pub_base else f"{lan_base}/s/{rec['id']}"
+                        self._send_json(200, {
+                            "ok": True,
+                            "item": rec,
+                            "lan_url": f"{lan_base}/s/{rec['id']}",
+                            "public_url": f"{pub_base}/s/{rec['id']}" if pub_base else "",
+                            "qr_svg": api._mobile.quick_share.build_qr_svg(active_url),
+                            "tunnel_status": tstate.get("status", "stopped"),
+                        })
+                    except Exception as exc:
+                        self._send_json(400, {"ok": False, "error": str(exc)})
+                    return
                 if path == "/api/quick-share/delete":
                     body = self._read_json()
                     api._mobile.quick_share.delete(str(body.get("id", "")))
                     self._send_json(200, {"ok": True, "items": api._mobile.quick_share.list_shares()})
+                    return
+                if path == "/api/dropzone/create":
+                    try:
+                        body = self._read_json()
+                        title = str(body.get("title") or api._config.get("device_name") or "LEHA Dropzone")
+                        ttl = int(body.get("ttl_seconds", 3600) or 0)
+                        slug = str(body.get("custom_slug", "") or "")
+                        pin = str(body.get("pin", "") or "")
+                        max_files = int(body.get("max_files", 50) or 50)
+                        want_tunnel = bool(body.get("start_tunnel", True))
+                        dz = api._mobile.quick_share.create_dropzone(
+                            title=title, ttl_seconds=ttl, custom_slug=slug, pin=pin, max_files=max_files
+                        )
+                        tun = getattr(api, "_tunnel", None)
+                        if want_tunnel and tun and not tun.get_state().get("active"):
+                            tun.start_tunnel()
+                        tstate = tun.get_state() if tun else {}
+                        binfo = api._mobile.get_bridge_info()
+                        lan_base = f"http://{binfo.get('ip', '127.0.0.1')}:{binfo.get('port', 53412)}"
+                        pub_base = tstate.get("base_url", "")
+                        active_url = f"{pub_base}/r/{dz['id']}" if pub_base else f"{lan_base}/r/{dz['id']}"
+                        self._send_json(200, {
+                            "ok": True,
+                            "dropzone": dz,
+                            "lan_url": f"{lan_base}/r/{dz['id']}",
+                            "public_url": f"{pub_base}/r/{dz['id']}" if pub_base else "",
+                            "qr_svg": api._mobile.quick_share.build_qr_svg(active_url),
+                            "tunnel_status": tstate.get("status", "stopped"),
+                        })
+                    except Exception as exc:
+                        self._send_json(400, {"ok": False, "error": str(exc)})
+                    return
+                if path == "/api/dropzone/delete":
+                    body = self._read_json()
+                    api._mobile.quick_share.delete_dropzone(str(body.get("id", "")))
+                    self._send_json(200, {"ok": True, "dropzones": api._mobile.quick_share.list_dropzones()})
+                    return
+                if path == "/api/dropzone/open-folder":
+                    body = self._read_json()
+                    dest = str(body.get("dest_dir") or api._config.get("receive_dir"))
+                    ok = open_folder_in_os(dest)
+                    self._send_json(200 if ok else 400, {"ok": ok})
+                    return
+                if path == "/api/window/focus":
+                    body = self._read_json()
+                    open_modal = str(body.get("open_modal", "") or "")
+                    if api._on_focus_window:
+                        threading.Thread(target=api._on_focus_window, daemon=True).start()
+                    if open_modal:
+                        api._bus.publish("open_quick_share_modal", {"tab": open_modal})
+                    self._send_json(200, {"ok": True})
                     return
                 query = urllib.parse.parse_qs(parsed.query)
 

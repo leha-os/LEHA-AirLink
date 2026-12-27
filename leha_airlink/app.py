@@ -27,6 +27,7 @@ from .mesh import MeshDeviceRegistry, OfflineQueueManager
 from .mobile_server import MobileBridgeServer
 from .phone_mirror import PhoneMirrorManager
 from .pro_tools import ClipboardSyncHub
+from .tray_win32 import WindowsTrayController
 from .tunnel import RemoteTunnelManager
 from .transfer import TransferEngine
 
@@ -427,32 +428,8 @@ def _wait_local_http_ready(port: int, timeout: float = 5.0) -> None:
 
 
 def _show_windows_nearby_toast(title: str, body: str) -> None:
-    if os.name != "nt":
-        return
-    def _send() -> None:
-        try:
-            t_esc = title.replace("'", "''")
-            b_esc = body.replace("'", "''")
-            ps = (
-                "Add-Type -AssemblyName System.Windows.Forms;"
-                "$n = New-Object System.Windows.Forms.NotifyIcon;"
-                "$n.Icon = [System.Drawing.SystemIcons]::Information;"
-                "$n.Visible = $true;"
-                f"$n.ShowBalloonTip(4500, '{t_esc}', '{b_esc}', [System.Windows.Forms.ToolTipIcon]::Info);"
-                "Start-Sleep -Milliseconds 4800; $n.Dispose()"
-            )
-            si = subprocess.STARTUPINFO()
-            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-            subprocess.Popen(
-                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
-                startupinfo=si,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception:
-            pass
-    threading.Thread(target=_send, daemon=True).start()
-
+    """Fallback notification hook when Win32 tray controller is unavailable."""
+    return
 
 class LehaAirLinkApp:
     """Manages lifecycle of all network daemons and desktop presentation window."""
@@ -564,9 +541,20 @@ class LehaAirLinkApp:
         )
         self._ui_proc: Optional[subprocess.Popen] = None
         self._ui_launched_at: float = 0.0
+        self._wv_window = None
+        self._force_exit: bool = False
         self._nearby_seen: dict = {}
         self._nearby_alerts: list = []
         self.ble_radar = BleNearbyScanner(self._on_ble_nearby)
+        self.tray = WindowsTrayController(
+            icon_path=self._assets_dir / "leha_airlink.ico",
+            tooltip=f"{__app_name__} v{__version__} by LEHA",
+            on_open=self.focus_or_reopen_window,
+            on_send_link=lambda: self._open_quick_modal("send"),
+            on_dropzone=lambda: self._open_quick_modal("dropzone"),
+            on_toggle_tunnel=self._toggle_public_tunnel,
+            on_exit=self.shutdown,
+        )
 
     def _notify_nearby(self, device_id: str, name: str, device_type: str, ip: str = "", via: str = "Wi-Fi", rssi=None) -> None:
         if not device_id or device_id == self.config.get("device_id"):
@@ -587,8 +575,8 @@ class LehaAirLinkApp:
         }
         self._nearby_alerts = ([alert] + self._nearby_alerts)[:15]
         self.bus.publish("peer_nearby_alert", alert)
-        sub = f"Phát hiện ở gần qua {via}" + (f" ({ip})" if ip else "")
-        _show_windows_nearby_toast(f"LEHA AirLink • {alert['name']}", sub)
+        sub = f"Nearby via {via}" + (f" ({ip})" if ip else "")
+        self.tray.show_toast(f"LEHA AirLink · {alert['name']}", sub)
 
     def _on_ble_nearby(self, info: dict) -> None:
         self._notify_nearby(
@@ -601,6 +589,8 @@ class LehaAirLinkApp:
         )
 
     def start_services(self) -> str:
+        self.tray.start()
+        threading.Thread(target=self._watch_dropzone_toasts, name="leha-dz-toast", daemon=True).start()
         self.discovery.start()
         self.ble_radar.start()
         self.transfer.start()
@@ -616,8 +606,49 @@ class LehaAirLinkApp:
             self.api.enqueue_shared_paths(self._initial_share_paths)
         return self._url
 
+    def _open_quick_modal(self, tab: str) -> None:
+        self.focus_or_reopen_window()
+        self.bus.publish("open_quick_share_modal", {"tab": tab})
+
+    def _toggle_public_tunnel(self) -> None:
+        st = self.tunnel.get_state()
+        if st.get("active") or st.get("status") in {"starting", "downloading"}:
+            self.tunnel.stop_tunnel()
+            self.tray.show_toast("LEHA AirLink", "Public HTTPS tunnel stopped.")
+        else:
+            self.tunnel.start_tunnel()
+            self.tray.show_toast("LEHA AirLink", "Starting public HTTPS tunnel...")
+
+    def _watch_dropzone_toasts(self) -> None:
+        q = self.bus.subscribe()
+        try:
+            while not self._stop_event.is_set():
+                try:
+                    raw = q.get(timeout=1.5)
+                    evt = json.loads(raw)
+                    if evt.get("type") == "dropzone_file_received":
+                        data = evt.get("data") or {}
+                        frec = data.get("file") or {}
+                        dz = data.get("dropzone") or {}
+                        self.tray.show_toast(
+                            f"Received via {dz.get('title', 'Dropzone')}",
+                            f"{frec.get('filename', 'File')} ({frec.get('size_text', '')})",
+                        )
+                except Exception:
+                    continue
+        finally:
+            self.bus.unsubscribe(q)
+
     def focus_or_reopen_window(self) -> None:
         if self._headless:
+            return
+        if self._wv_window is not None:
+            try:
+                self._wv_window.show()
+                self._wv_window.restore()
+            except Exception:
+                pass
+            _focus_windows_app_window(__app_name__)
             return
         if self._ui_proc is not None and self._ui_proc.poll() is None:
             _focus_windows_app_window(__app_name__)
@@ -625,9 +656,11 @@ class LehaAirLinkApp:
             self._open_window(self._url)
 
     def shutdown(self) -> None:
+        self._force_exit = True
         if self._stop_event.is_set():
             return
         self._stop_event.set()
+        self.tray.stop()
         self.mirror.stop_all_mirrors()
         self.tunnel.stop_tunnel()
         self.offline_queue.stop()
@@ -657,8 +690,7 @@ class LehaAirLinkApp:
                 self._stop_event.wait(0.5)
             return
 
-        if not self._minimized:
-            self._open_window(url)
+        self._open_window(url)
 
         while not self._stop_event.is_set():
             if self._ui_proc is not None and self._ui_proc.poll() is not None:
@@ -688,19 +720,39 @@ class LehaAirLinkApp:
                 args=(icon_file, self._stop_event, relaunch_cmd, __app_name__, {os.getpid()}, os.path.basename(sys.executable)),
                 daemon=True,
             ).start()
-            webview.create_window(
+            win = webview.create_window(
                 f"{__app_name__} v{__version__}",
                 url,
                 width=1280,
                 height=820,
                 min_size=(980, 640),
+                hidden=self._minimized,
             )
+            self._wv_window = win
+
+            def _on_closing():
+                if not self._force_exit and self.config.get("keep_background_service", True):
+                    try:
+                        win.hide()
+                    except Exception:
+                        pass
+                    return False
+                return True
+
+            try:
+                win.events.closing += _on_closing
+            except Exception:
+                pass
+
             webview.start()
+            self._wv_window = None
             self.shutdown()
             return
         except Exception:
             pass
 
+        if self._minimized:
+            return
         runtime = _resolve_app_runtime()
         if runtime:
             profile_dir = _prepare_isolated_runtime_profile()

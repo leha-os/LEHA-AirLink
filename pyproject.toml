@@ -1,12 +1,16 @@
 [project]
 name = "leha-airlink"
-version = "1.3.0"
-description = "High-speed local network file transfer, mobile QR bridge, and E2EE messaging suite."
+version = "1.4.0"
+description = "Instant cross-platform wireless file transfer, two-way browser dropzones, and head-to-head proximity beam suite by LEHA."
 readme = "README.md"
-license = { text = "MIT" }
-authors = [{ name = "LEHA" }]
+license = { text = "Apache-2.0" }
+authors = [{ name = "Le Ha" }]
 requires-python = ">=3.9"
-dependencies = []
+dependencies = [
+    "pillow>=10.0.0",
+    "pywebview>=5.0",
+    "bleak>=0.22.0",
+]
 
 [project.scripts]
 leha-airlink = "main:main"

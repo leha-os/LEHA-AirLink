@@ -1,10 +1,11 @@
-"""LEHA AirLink - High-speed local network transfer, two-way mobile file explorer, and messaging suite."""
+"""LEHA AirLink - Instant wireless file transfer, two-way dropzone links, and device connectivity suite by LEHA."""
 
 __app_name__ = "LEHA AirLink"
-__version__ = "1.3.5"
-__author__ = "LEHA"
-__license__ = "MIT"
-__copyright__ = "Copyright (c) 2026 LEHA"
+__version__ = "1.4.0"
+__author__ = "Le Ha"
+__brand__ = "by LEHA"
+__license__ = "Apache-2.0"
+__copyright__ = "Copyright © 2026 Le Ha"
 
 PORT_DISCOVERY_UDP = 53410
 PORT_TRANSFER_TCP = 53411

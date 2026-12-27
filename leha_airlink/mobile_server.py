@@ -73,7 +73,10 @@ class MobileBridgeServer:
         self._bus = bus
         self._transfer = transfer
         self._web_dir = web_dir
-        self.quick_share = QuickShareManager()
+        self.quick_share = QuickShareManager(
+            receive_dir_provider=lambda: Path(self._config.get("receive_dir")),
+            on_dropzone_received=self._handle_dropzone_received,
+        )
         self._assets_dir = web_dir.parent / "assets"
         self._pc_explorer = pc_explorer
         self._phone_hub = phone_hub
@@ -91,6 +94,9 @@ class MobileBridgeServer:
         self._running = False
         self._listening = False
 
+    def _handle_dropzone_received(self, dropzone: Dict, file_rec: Dict) -> None:
+        self._bus.publish("dropzone_file_received", {"dropzone": dropzone, "file": file_rec})
+
     @property
     def is_listening(self) -> bool:
         return self._listening
@@ -105,7 +111,7 @@ class MobileBridgeServer:
         return secrets.token_urlsafe(6).replace("-", "").replace("_", "")[:8].lower()
 
     def _apk_file(self) -> Optional[Path]:
-        for name in ("LEHA_AirLink.apk", "LEHA_AirLink_v1.3.0.apk"):
+        for name in ("LEHA_AirLink.apk", "LEHA_AirLink_v1.4.0.apk"):
             candidate = self._assets_dir / name
             if candidate.is_file():
                 return candidate
@@ -184,13 +190,29 @@ class MobileBridgeServer:
                     parts = [p for p in parsed.path.split("/") if p]
                     if len(parts) >= 2:
                         sid = urllib.parse.unquote(parts[1])
+                        qs = urllib.parse.parse_qs(parsed.query)
                         if len(parts) >= 3 and parts[2] == "download":
-                            bridge.quick_share.stream_download(self, sid)
+                            pin = (qs.get("pin") or [self.headers.get("X-Share-Pin") or ""])[0]
+                            bridge.quick_share.stream_download(self, sid, supplied_pin=pin)
                             return
                         host_hdr = self.headers.get("Host") or ""
                         proto_hdr = self.headers.get("X-Forwarded-Proto") or ("https" if "trycloudflare" in host_hdr else "http")
                         base_u = f"{proto_hdr}://{host_hdr}" if host_hdr else ""
                         code, body = bridge.quick_share.render_page(sid, base_u)
+                        self.send_response(code)
+                        self.send_header("Content-Type", "text/html; charset=utf-8")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                if parsed.path.startswith("/r/"):
+                    parts = [p for p in parsed.path.split("/") if p]
+                    if len(parts) >= 2:
+                        dz_id = urllib.parse.unquote(parts[1])
+                        host_hdr = self.headers.get("Host") or ""
+                        proto_hdr = self.headers.get("X-Forwarded-Proto") or ("https" if "trycloudflare" in host_hdr else "http")
+                        base_u = f"{proto_hdr}://{host_hdr}" if host_hdr else ""
+                        code, body = bridge.quick_share.render_dropzone_page(dz_id, base_u)
                         self.send_response(code)
                         self.send_header("Content-Type", "text/html; charset=utf-8")
                         self.send_header("Content-Length", str(len(body)))
@@ -642,6 +664,14 @@ class MobileBridgeServer:
             def _dispatch_write(self) -> None:
                 parsed = urllib.parse.urlparse(self.path)
                 query = urllib.parse.parse_qs(parsed.query)
+
+                if parsed.path.startswith("/r/"):
+                    parts = [p for p in parsed.path.split("/") if p]
+                    if len(parts) >= 3 and parts[2] == "upload":
+                        dz_id = urllib.parse.unquote(parts[1])
+                        status_code, payload = bridge.quick_share.handle_dropzone_upload(self, dz_id)
+                        self._send_json(status_code, payload)
+                        return
 
                 if parsed.path == "/api/upload":
                     self._handle_upload(query, target_pc_dir=None)

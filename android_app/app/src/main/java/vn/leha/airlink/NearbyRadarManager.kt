@@ -25,8 +25,18 @@ import android.os.ParcelUuid
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+data class BleProximityPing(
+    val address: String,
+    val name: String,
+    val rssi: Int,
+    val timestampMs: Long
+)
 
 object NearbyRadarManager {
     private val SERVICE_UUID: ParcelUuid = ParcelUuid(UUID.fromString("4c454841-5341-4000-8000-4149524c494e"))
@@ -36,6 +46,9 @@ object NearbyRadarManager {
     private var started = false
     private var advertiser: BluetoothLeAdvertiser? = null
     private var scanner: BluetoothLeScanner? = null
+
+    private val _closestBlePing = MutableStateFlow<BleProximityPing?>(null)
+    val closestBlePing: StateFlow<BleProximityPing?> = _closestBlePing.asStateFlow()
 
     private val advCallback = object : AdvertiseCallback() {}
     private var scanCallback: ScanCallback? = null
@@ -48,15 +61,17 @@ object NearbyRadarManager {
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            for (perm in listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT)) {
+            for (perm in listOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_ADVERTISE,
+                Manifest.permission.BLUETOOTH_CONNECT
+            )) {
                 if (ContextCompat.checkSelfPermission(activity, perm) != PackageManager.PERMISSION_GRANTED) {
                     needed.add(perm)
                 }
             }
-        } else {
-            if (ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
-            }
+        } else if (ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
         if (needed.isNotEmpty()) {
             ActivityCompat.requestPermissions(activity, needed.toTypedArray(), 9401)
@@ -106,8 +121,13 @@ object NearbyRadarManager {
                 val cb = object : ScanCallback() {
                     override fun onScanResult(callbackType: Int, result: ScanResult) {
                         val addr = result.device?.address ?: return
-                        val rawName = result.scanRecord?.deviceName ?: "Thiết bị LEHA AirLink"
+                        val rawName = result.scanRecord?.deviceName ?: "LEHA AirLink Device"
                         val rssi = result.rssi
+                        val now = System.currentTimeMillis()
+                        val prev = _closestBlePing.value
+                        if (prev == null || (now - prev.timestampMs) > 3500L || rssi >= prev.rssi - 4 || prev.address == addr) {
+                            _closestBlePing.value = BleProximityPing(addr, rawName, rssi, now)
+                        }
                         notifyIfNew(appCtx, "ble-$addr", rawName, "Bluetooth BLE (${rssi}dBm)")
                     }
                 }
@@ -130,7 +150,7 @@ object NearbyRadarManager {
             if (!d.online || d.deviceId.isBlank() || d.deviceId == selfId) continue
             nowOnline.add(d.deviceId)
             if (!onlinePeerIds.contains(d.deviceId)) {
-                val label = if (d.deviceType == "pc") "PC • Wi-Fi" else "Android • Wi-Fi"
+                val label = if (d.deviceType == "pc") "PC · Wi-Fi" else "Android · Wi-Fi"
                 notifyIfNew(context.applicationContext, d.deviceId, d.name, label)
             }
         }
@@ -152,8 +172,8 @@ object NearbyRadarManager {
 
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(CHANNEL_ID, "Thiết bị LEHA AirLink ở gần", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Thông báo ngay khi phát hiện Android hoặc PC cài LEHA AirLink ở gần"
+            val ch = NotificationChannel(CHANNEL_ID, "Nearby LEHA AirLink Devices", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Instant alerts when nearby PC or Android devices running LEHA AirLink are detected"
             }
             mgr.createNotificationChannel(ch)
         }
@@ -170,8 +190,8 @@ object NearbyRadarManager {
 
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Phát hiện ở gần: $deviceName")
-            .setContentText("Sẵn sàng kết nối & gửi tệp ngay ($via)")
+            .setContentTitle("Nearby Device: $deviceName")
+            .setContentText("Ready for instant wireless transfer ($via)")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pi)
