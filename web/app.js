@@ -1,4 +1,4 @@
-/* LEHA AirLink v1.4.0 Desktop Controller */
+/* LEHA AirLink v1.4.2 Desktop Controller */
 
 (() => {
   "use strict";
@@ -226,6 +226,7 @@
     $("cfgSound").checked = Boolean(c.sound_transfer);
 
     $("cfgSeparateMedia").checked = Boolean(c.separate_mobile_media);
+  if ($("cfgFlowAutoSave")) $("cfgFlowAutoSave").checked = c.flow_auto_save_downloads !== false;
     $("cfgReceiveDir").value = c.receive_dir || "";
     $("cfgMediaDir").value = c.media_sync_dir || "";
     document.querySelectorAll('input[name="dupPolicy"]').forEach((r) => {
@@ -1893,7 +1894,7 @@
     $("cfgDeviceName").addEventListener("blur", commitName);
     $("cfgDeviceName").addEventListener("keydown", (e) => { if (e.key === "Enter") commitName(); });
 
-    $("cfgStartWindows").addEventListener("change", (e) => saveConfig({ start_with_windows: e.target.checked }));
+    $("cfgStartWindows").addEventListener("change", (e) => saveConfig({ start_with_windows: e.target.checked, start_minimized: e.target.checked }));
     $("cfgWinShareMenu").addEventListener("change", async (e) => {
       const res = await apiPost("/api/system/windows-share", { enabled: e.target.checked });
       toast(res.ok ? (e.target.checked ? "Đã thêm LEHA AirLink vào menu chuột phải & Send to Windows" : "Đã gỡ khỏi menu chuột phải Windows") : (res.message || "Lỗi cấu hình menu Windows"));
@@ -1902,6 +1903,7 @@
     $("cfgKeepBg").addEventListener("change", (e) => saveConfig({ keep_background_service: e.target.checked }));
     $("cfgSound").addEventListener("change", (e) => saveConfig({ sound_transfer: e.target.checked, sound_chat: e.target.checked }));
     $("cfgSeparateMedia").addEventListener("change", (e) => saveConfig({ separate_mobile_media: e.target.checked }));
+  if ($("cfgFlowAutoSave")) $("cfgFlowAutoSave").addEventListener("change", (e) => saveConfig({ flow_auto_save_downloads: e.target.checked }));
 
     $("cfgBrowseRecvBtn").addEventListener("click", async () => {
       const r = await apiPost("/api/dialog/browse-dir", { initial_dir: state.config.receive_dir });
@@ -2460,6 +2462,7 @@
   async function init() {
     bindUI();
     const boot = await apiGet("/api/bootstrap");
+    if (boot && boot.version) { document.title = "LEHA AirLink v" + boot.version; const bv = document.getElementById("brandVerText"); if (bv) bv.textContent = "Version " + boot.version; const av = document.getElementById("aboutVerText"); if (av) av.textContent = "Version " + boot.version + " · by LEHA"; }
     state.config = boot.config || {};
     state.diagnostics = boot.diagnostics || {};
     state.peers = boot.peers || [];

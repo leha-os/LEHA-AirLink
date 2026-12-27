@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,13 +31,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.TabletAndroid
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -71,10 +76,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Samsung Quick Share-inspired instant Share Sheet for Android.
- * Lets users immediately:
- * 1) Tap any nearby PC or Android device for 3x concurrent high-speed transfer (zero app boot lag)
- * 2) Generate an Instant Send Link & QR code in 1 tap (browser download for anyone without the app)
- * 3) Hold top edges together with another LEHA AirLink Android phone to trigger Head-to-Head Touch Beam
+ * Supports:
+ * 1) Direct 1-tap send to paired PC or nearby Android devices (auto-discovered via BLE+mDNS+UDP+LAN sweep)
+ * 2) 1-tap Instant Link & Saveable QR Code
+ * 3) Real Head-to-Head Touch Beam (Offer -> Receiver taps Accept -> Live progress beam!)
  */
 class ShareReceiverActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,6 +99,7 @@ class ShareReceiverActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
             val savedPcUrl = remember { LanBridgeClient.getSavedBridgeUrl(this) }
             val savedPcName = remember { LanBridgeClient.getSavedPcName(this).ifBlank { "Paired PC" } }
+            val livePeers by PhoneFileServer.peersFlow.collectAsState()
 
             var peers by remember { mutableStateOf(PhoneFileServer.getLiveDirectPeers()) }
             var sending by remember { mutableStateOf(false) }
@@ -102,6 +108,19 @@ class ShareReceiverActivity : ComponentActivity() {
             var currentProgress by remember { mutableIntStateOf(0) }
             var currentName by remember { mutableStateOf("") }
             var quickLinkUrl by remember { mutableStateOf("") }
+
+            LaunchedEffect(livePeers) {
+                peers = (livePeers + LanBridgeClient.getKnownAndroidPeers(this@ShareReceiverActivity))
+                    .distinctBy { it.deviceId }
+            }
+
+            // Auto-sweep /24 if no Android peer discovered after 1.5s
+            LaunchedEffect(Unit) {
+                delay(1500)
+                if (PhoneFileServer.getLiveDirectPeers().none { it.online }) {
+                    LanBridgeClient.scanLanForAndroidPeers(this@ShareReceiverActivity)
+                }
+            }
 
             fun sendToPc() {
                 if (sending) return
@@ -143,49 +162,12 @@ class ShareReceiverActivity : ComponentActivity() {
                 }
             }
 
-            fun sendToAndroidPeer(peer: MeshDeviceItem, touchEngine: ProximityTouchEngine? = null) {
-                if (sending) return
-                sending = true
-                targetLabel = peer.name
-                scope.launch {
-                    val sem = Semaphore(3)
-                    val okCounter = AtomicInteger(0)
-                    val doneCounter = AtomicInteger(0)
-                    uris.map { uri ->
-                        async {
-                            sem.withPermit {
-                                val name = LanBridgeClient.resolveDisplayName(this@ShareReceiverActivity, uri)
-                                currentName = name
-                                val res = LanBridgeClient.uploadDirectToAndroidPeer(
-                                    this@ShareReceiverActivity,
-                                    peer.ip,
-                                    peer.agentPort,
-                                    uri
-                                ) { pct -> currentProgress = pct }
-                                if (res.isSuccess) {
-                                    okCounter.incrementAndGet()
-                                }
-                                completedCount = doneCounter.incrementAndGet()
-                            }
-                        }
-                    }.awaitAll()
-                    touchEngine?.markCompleted("Beamed ${okCounter.get()}/${uris.size} item(s) to ${peer.name}")
-                    Toast.makeText(
-                        this@ShareReceiverActivity,
-                        "LEHA AirLink: Beamed ${okCounter.get()}/${uris.size} item(s) to ${peer.name}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    delay(900)
-                    finish()
-                }
-            }
-
             val touchEngine = remember {
                 ProximityTouchEngine(
                     activity = this@ShareReceiverActivity,
                     scope = scope,
                     peersProvider = { peers },
-                    onBeamLocked = { peer -> sendToAndroidPeer(peer, null) }
+                    stagedUrisProvider = { uris }
                 )
             }
             val touchState by touchEngine.state.collectAsState()
@@ -193,14 +175,6 @@ class ShareReceiverActivity : ComponentActivity() {
             DisposableEffect(Unit) {
                 touchEngine.start()
                 onDispose { touchEngine.stop() }
-            }
-
-            LaunchedEffect(Unit) {
-                while (true) {
-                    peers = (PhoneFileServer.getLiveDirectPeers() + LanBridgeClient.getKnownAndroidPeers(this@ShareReceiverActivity))
-                        .distinctBy { it.deviceId }
-                    delay(1200)
-                }
             }
 
             MaterialTheme(
@@ -216,13 +190,13 @@ class ShareReceiverActivity : ComponentActivity() {
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .padding(12.dp),
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(24.dp),
                         color = Color.White,
                         border = BorderStroke(1.dp, Color(0xFFDFE7E5)),
                         shadowElevation = 10.dp
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp).fillMaxWidth(),
+                            modifier = Modifier.padding(18.dp).fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
@@ -230,12 +204,14 @@ class ShareReceiverActivity : ComponentActivity() {
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                     Text("LEHA Quick Share", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color(0xFF0F172A))
-                                    Text("${uris.size} item(s) ready · Tap a device or hold phones head-to-head", fontSize = 12.sp, color = Color(0xFF475569))
+                                    Text("${uris.size} item(s) ready · Tap device or hold phones head-to-head", fontSize = 12.sp, color = Color(0xFF475569))
                                 }
-                                OutlinedButton(onClick = { finish() }, shape = RoundedCornerShape(10.dp)) {
-                                    Text("Close", fontSize = 12.sp)
+                                Surface(shape = CircleShape, color = Color(0xFFF1F5F9), border = BorderStroke(1.dp, Color(0xFFDFE7E5))) {
+                                    IconButton(onClick = { finish() }, modifier = Modifier.size(34.dp)) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "Close", tint = Color(0xFF0F172A), modifier = Modifier.size(18.dp))
+                                    }
                                 }
                             }
 
@@ -260,7 +236,6 @@ class ShareReceiverActivity : ComponentActivity() {
                                     trackColor = Color(0xFFDFE7E5)
                                 )
                             } else {
-                                // Instant nearby targets row (Samsung Quick Share UX)
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     if (savedPcUrl.isNotBlank()) {
                                         item {
@@ -282,7 +257,7 @@ class ShareReceiverActivity : ComponentActivity() {
                                             isTablet = peer.deviceType == "tablet",
                                             online = peer.online,
                                             onClick = {
-                                                if (peer.online) sendToAndroidPeer(peer, touchEngine)
+                                                if (peer.online) touchEngine.sendOfferAndBeam(peer, uris)
                                                 else Toast.makeText(this@ShareReceiverActivity, "${peer.name} is offline.", Toast.LENGTH_SHORT).show()
                                             }
                                         )
@@ -307,45 +282,69 @@ class ShareReceiverActivity : ComponentActivity() {
                                     ) {
                                         Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Instant Link & QR", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                        Text("Instant Link & QR", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                     }
 
                                     OutlinedButton(
-                                        onClick = { touchEngine.triggerManualBeam() },
+                                        onClick = { touchEngine.openTouchBeamPanel() },
                                         modifier = Modifier.weight(1f).height(44.dp),
                                         shape = RoundedCornerShape(12.dp)
                                     ) {
                                         Icon(Icons.Outlined.Bolt, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color(0xFF0F766E))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Touch Beam", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F766E))
+                                        Text("Touch Beam", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F766E), maxLines = 1)
                                     }
                                 }
 
                                 if (quickLinkUrl.isNotBlank()) {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(16.dp),
                                         color = Color(0xFFF8FAFC),
                                         border = BorderStroke(1.dp, Color(0xFFDFE7E5))
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(12.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            PeerQrCodeBox(content = quickLinkUrl, sizeDp = 138)
+                                            PeerQrCodeBox(content = quickLinkUrl, sizeDp = 148)
                                             Text(quickLinkUrl, fontSize = 11.5.sp, color = Color(0xFF0F766E), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            OutlinedButton(
-                                                onClick = {
-                                                    val si = Intent(Intent.ACTION_SEND).apply {
-                                                        type = "text/plain"
-                                                        putExtra(Intent.EXTRA_TEXT, quickLinkUrl)
-                                                    }
-                                                    startActivity(Intent.createChooser(si, "Share LEHA AirLink"))
-                                                },
-                                                shape = RoundedCornerShape(10.dp)
-                                            ) {
-                                                Text("Share Link", fontSize = 12.sp)
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val ok = saveQrCardToGallery(this@ShareReceiverActivity, quickLinkUrl, "Quick Share (${uris.size} files)")
+                                                        Toast.makeText(
+                                                            this@ShareReceiverActivity,
+                                                            if (ok) "Saved QR to Gallery!" else "Failed to save QR",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    },
+                                                    modifier = Modifier.weight(1f).height(38.dp),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                                ) {
+                                                    Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Save QR", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                                Button(
+                                                    onClick = {
+                                                        val si = Intent(Intent.ACTION_SEND).apply {
+                                                            type = "text/plain"
+                                                            putExtra(Intent.EXTRA_TEXT, quickLinkUrl)
+                                                        }
+                                                        startActivity(Intent.createChooser(si, "Share LEHA AirLink"))
+                                                    },
+                                                    modifier = Modifier.weight(1f).height(38.dp),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E))
+                                                ) {
+                                                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Share Link", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                }
                                             }
                                         }
                                     }
@@ -354,13 +353,16 @@ class ShareReceiverActivity : ComponentActivity() {
                         }
                     }
 
-                    // Head-to-Head Touch Beam top-edge plasma overlay
                     HeadToHeadTouchOverlay(
                         uiState = touchState,
-                        actionLabel = if (touchState.peer != null && !sending) "Beam ${uris.size} item(s) now" else "",
-                        onActionClick = {
-                            touchState.peer?.let { sendToAndroidPeer(it, touchEngine) }
+                        nearbyPeers = peers,
+                        onSelectPeer = { touchEngine.selectPeer(it) },
+                        primaryActionLabel = if (touchState.peer != null) "Beam ${uris.size} item(s) to ${touchState.peer?.name}" else "",
+                        onPrimaryAction = {
+                            touchState.peer?.let { touchEngine.sendOfferAndBeam(it, uris) }
                         },
+                        onAcceptOffer = { touchEngine.acceptIncomingOffer() },
+                        onDeclineOffer = { touchEngine.declineIncomingOffer() },
                         onDismiss = { touchEngine.dismiss() }
                     )
                 }

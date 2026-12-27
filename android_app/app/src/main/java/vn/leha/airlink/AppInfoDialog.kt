@@ -2,10 +2,17 @@ package vn.leha.airlink
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -34,6 +41,8 @@ import androidx.compose.ui.window.Dialog
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import java.io.File
+import java.io.FileOutputStream
 
 private val InfoBg = Color(0xFFF2F5F4)
 private val InfoCard = Color(0xFFFFFFFF)
@@ -43,18 +52,26 @@ private val InfoMuted = Color(0xFF475569)
 private val InfoEmerald = Color(0xFF0F766E)
 private val InfoMint = Color(0xFFE6F4F1)
 
-private const val APACHE_LICENSE_TEXT = """Apache License 2.0
+private const val APACHE_LICENSE_TEXT = """Apache License
+Version 2.0, January 2004
+http://www.apache.org/licenses/
 
 Copyright © 2026 Le Ha
 
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
 
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+    http://www.apache.org/licenses/LICENSE-2.0
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License."""
 
 /** Render a crisp QR code bitmap using ZXing Core. */
-fun generateQrBitmap(content: String, sizePx: Int = 512): Bitmap? {
+fun generateQrBitmap(content: String, sizePx: Int = 640): Bitmap? {
     if (content.isBlank()) return null
     return try {
         val hints = mapOf(EncodeHintType.MARGIN to 1)
@@ -75,6 +92,100 @@ fun generateQrBitmap(content: String, sizePx: Int = 512): Bitmap? {
         }
     } catch (_: Exception) {
         null
+    }
+}
+
+/** Render a branded high-resolution QR card and save it directly into the device Gallery (Pictures/LEHA AirLink). */
+fun saveQrCardToGallery(context: Context, content: String, title: String = "LEHA AirLink"): Boolean {
+    val qr = generateQrBitmap(content, 760) ?: return false
+    val cardW = 1024
+    val cardH = 1260
+    val card = Bitmap.createBitmap(cardW, cardH, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(card)
+
+    // Clean light background with subtle border
+    canvas.drawColor(0xFFF4F8F7.toInt())
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFCCE3DF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 6f
+    }
+    val rect = RectF(44f, 44f, cardW - 44f, cardH - 44f)
+    canvas.drawRoundRect(rect, 48f, 48f, bgPaint)
+    canvas.drawRoundRect(rect, 48f, 48f, borderPaint)
+
+    val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF0F766E.toInt()
+        textSize = 36f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF0F172A.toInt()
+        textSize = 52f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    val urlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF475569.toInt()
+        textSize = 30f
+        textAlign = Paint.Align.CENTER
+    }
+    val footPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF64748B.toInt()
+        textSize = 26f
+        textAlign = Paint.Align.CENTER
+    }
+
+    canvas.drawText("LEHA AirLink · by LEHA", cardW / 2f, 134f, brandPaint)
+    val safeTitle = if (title.length > 28) title.take(27) + "…" else title
+    canvas.drawText(safeTitle, cardW / 2f, 206f, titlePaint)
+
+    // Draw QR code centered
+    val qrLeft = (cardW - qr.width) / 2f
+    val qrTop = 258f
+    canvas.drawBitmap(qr, qrLeft, qrTop, null)
+
+    val safeUrl = if (content.length > 48) content.take(47) + "…" else content
+    canvas.drawText(safeUrl, cardW / 2f, 1086f, urlPaint)
+    canvas.drawText("Scan with any phone camera · No app required", cardW / 2f, 1148f, footPaint)
+
+    val cleanSlug = title.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(24).ifBlank { "QR" }
+    val fileName = "LEHA_AirLink_${cleanSlug}_${System.currentTimeMillis() % 100000}.png"
+
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/LEHA AirLink")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+                ?: return false
+            resolver.openOutputStream(uri)?.use { out ->
+                card.compress(Bitmap.CompressFormat.PNG, 100, out)
+                out.flush()
+            } ?: return false
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            true
+        } else {
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "LEHA AirLink").apply { mkdirs() }
+            val outFile = File(dir, fileName)
+            FileOutputStream(outFile).use { fos ->
+                card.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                fos.flush()
+            }
+            MediaScannerConnection.scanFile(context, arrayOf(outFile.absolutePath), arrayOf("image/png"), null)
+            true
+        }
+    } catch (_: Exception) {
+        false
+    } finally {
+        qr.recycle()
+        card.recycle()
     }
 }
 
@@ -100,7 +211,7 @@ fun PeerQrCodeBox(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Text("Chưa có WiFi", fontSize = 12.sp, color = InfoMuted)
+            Text("Connect Wi-Fi", fontSize = 12.sp, color = InfoMuted)
         }
     }
 }
@@ -125,7 +236,7 @@ fun AppInfoAndLicenseDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             color = InfoCard,
             border = BorderStroke(1.dp, InfoBorder),
             shadowElevation = 6.dp
@@ -136,7 +247,6 @@ fun AppInfoAndLicenseDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Brand Identity Lockup
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -151,7 +261,7 @@ fun AppInfoAndLicenseDialog(
                             color = InfoInk
                         )
                         Text(
-                            text = "Phiên bản 1.4.0 (Build 5) · Android",
+                            text = "Version 1.4.2 (Build 142) · by LEHA",
                             fontSize = 12.5.sp,
                             color = InfoEmerald,
                             fontWeight = FontWeight.SemiBold
@@ -161,7 +271,6 @@ fun AppInfoAndLicenseDialog(
 
                 HorizontalDivider(thickness = 1.dp, color = InfoBorder)
 
-                // Ownership & Protocol Spec Card
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
@@ -172,16 +281,15 @@ fun AppInfoAndLicenseDialog(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        InfoSpecRow("Chủ sở hữu", "LEHA")
-                        InfoSpecRow("Giấy phép", "Apache License 2.0 (Copyright 2026 LEHA)")
-                        InfoSpecRow("Gói ứng dụng", "vn.leha.airlink")
-                        InfoSpecRow("Giao thức", "LEHA-LINK/1.0 (UDP 53410 · TCP 53413)")
+                        InfoSpecRow("Publisher", "LEHA (Copyright © 2026 Le Ha)")
+                        InfoSpecRow("License", "Apache License 2.0")
+                        InfoSpecRow("Package", "vn.leha.airlink")
+                        InfoSpecRow("Protocol", "LEHA-LINK/1.0 (UDP 53410 · TCP 53413 · BLE · mDNS)")
                     }
                 }
 
-                // Live Runtime & Network Diagnostics Card
                 Text(
-                    "CHẨN ĐOÁN THIẾT BỊ & DỊCH VỤ P2P",
+                    "DEVICE & P2P RADAR DIAGNOSTICS",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.7.sp,
@@ -198,34 +306,33 @@ fun AppInfoAndLicenseDialog(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        InfoSpecRow("Tên thiết bị", deviceName)
-                        InfoSpecRow("Định danh", deviceId, monospace = true)
+                        InfoSpecRow("Device Name", deviceName)
+                        InfoSpecRow("Device ID", deviceId, monospace = true)
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("LEHA IP", localIp))
-                                Toast.makeText(context, "Đã sao chép IP: $localIp", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Copied IP: $localIp", Toast.LENGTH_SHORT).show()
                             },
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Địa chỉ IP WiFi", fontSize = 12.5.sp, color = InfoMuted)
+                            Text("Wi-Fi IP Address", fontSize = 12.5.sp, color = InfoMuted)
                             Text(
-                                text = if (localIp.isNotBlank()) localIp else "Chưa kết nối WiFi",
+                                text = if (localIp.isNotBlank()) localIp else "Not connected",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 fontFamily = FontFamily.Monospace,
                                 color = InfoEmerald
                             )
                         }
-                        InfoStatusRow("Máy chủ P2P (TCP 53413)", p2pServerActive, "Đang chạy", "Tạm dừng")
-                        InfoStatusRow("Radar P2P (UDP 53410)", udpDiscoveryActive, "Đang quét ($peerCount)", "Chưa bật")
-                        InfoStatusRow("Toàn quyền bộ nhớ", allFilesGranted, "Đã cấp", "Chưa cấp")
-                        InfoStatusRow("Điều khiển cảm ứng", accessibilityGranted, "Đã bật", "Chưa bật")
+                        InfoStatusRow("P2P Server (TCP 53413)", p2pServerActive, "Running", "Stopped")
+                        InfoStatusRow("P2P Radar (UDP + BLE + mDNS)", udpDiscoveryActive, "Active ($peerCount)", "Inactive")
+                        InfoStatusRow("All Files Access", allFilesGranted, "Granted", "Required")
+                        InfoStatusRow("Remote Touch Control", accessibilityGranted, "Enabled", "Off")
                     }
                 }
 
-                // Apache License 2.0 expandable section
                 OutlinedButton(
                     onClick = { showFullLicense = !showFullLicense },
                     modifier = Modifier.fillMaxWidth().height(42.dp),
@@ -236,7 +343,7 @@ fun AppInfoAndLicenseDialog(
                     Icon(Icons.Outlined.Gavel, contentDescription = null, modifier = Modifier.size(16.dp), tint = InfoEmerald)
                     Spacer(Modifier.width(7.dp))
                     Text(
-                        if (showFullLicense) "Ẩn nội dung giấy phép Apache-2.0" else "Xem toàn văn giấy phép Apache-2.0",
+                        if (showFullLicense) "Hide Apache-2.0 License" else "View Apache-2.0 License",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -266,7 +373,7 @@ fun AppInfoAndLicenseDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = InfoEmerald, contentColor = Color.White),
                     elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp)
                 ) {
-                    Text("Đóng", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("Close", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 }
             }
         }

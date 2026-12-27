@@ -30,6 +30,7 @@ from .pro_tools import ClipboardSyncHub
 from .tray_win32 import WindowsTrayController
 from .tunnel import RemoteTunnelManager
 from .transfer import TransferEngine
+from .utils import open_folder_in_os, set_windows_startup
 
 APP_USER_MODEL_ID = "LEHA.AirLink.Desktop.1"
 
@@ -589,6 +590,8 @@ class LehaAirLinkApp:
         )
 
     def start_services(self) -> str:
+        if os.name == "nt" and bool(self.config.get("start_with_windows", True)):
+            set_windows_startup(True, minimized=bool(self.config.get("start_minimized", True)))
         self.tray.start()
         threading.Thread(target=self._watch_dropzone_toasts, name="leha-dz-toast", daemon=True).start()
         self.discovery.start()
@@ -620,20 +623,77 @@ class LehaAirLinkApp:
             self.tray.show_toast("LEHA AirLink", "Starting public HTTPS tunnel...")
 
     def _watch_dropzone_toasts(self) -> None:
+        """Background notification dispatcher for ALL incoming transfers, Flow files, and Dropzone uploads."""
         q = self.bus.subscribe()
+        notified_transfers = set()
+        notified_flow = set()
+        my_id = self.config.get("device_id", "")
         try:
             while not self._stop_event.is_set():
                 try:
                     raw = q.get(timeout=1.5)
                     evt = json.loads(raw)
-                    if evt.get("type") == "dropzone_file_received":
-                        data = evt.get("data") or {}
+                    etype = evt.get("type")
+                    data = evt.get("data") or {}
+                    play_snd = bool(self.config.get("sound_transfer", True))
+
+                    if etype == "dropzone_file_received":
                         frec = data.get("file") or {}
                         dz = data.get("dropzone") or {}
+                        dest_dir = dz.get("dest_dir") or self.config.get("receive_dir", "")
                         self.tray.show_toast(
                             f"Received via {dz.get('title', 'Dropzone')}",
-                            f"{frec.get('filename', 'File')} ({frec.get('size_text', '')})",
+                            f"{frec.get('filename', 'File')} ({frec.get('size_text', '')}) · Click to open folder",
+                            on_click=(lambda d=dest_dir: open_folder_in_os(d)),
+                            play_sound=play_snd,
                         )
+                    elif etype == "transfer_updated":
+                        tr = data.get("transfer") or {}
+                        tid = tr.get("id", "")
+                        if (
+                            tid
+                            and tid not in notified_transfers
+                            and tr.get("direction") == "receive"
+                            and tr.get("status") == "completed"
+                        ):
+                            notified_transfers.add(tid)
+                            if len(notified_transfers) > 400:
+                                notified_transfers.clear()
+                            saved_dir = tr.get("saved_dir") or self.config.get("receive_dir", "")
+                            sender = tr.get("peer_name") or "Device"
+                            label = tr.get("label") or "File"
+                            self.tray.show_toast(
+                                f"Received from {sender}",
+                                f"Saved {label} to Downloads · Click to open folder",
+                                on_click=(lambda d=saved_dir: open_folder_in_os(d)),
+                                play_sound=play_snd,
+                            )
+                    elif etype == "flow_updated":
+                        latest = data.get("latest") or {}
+                        mid = latest.get("id", "")
+                        if mid and mid not in notified_flow and latest.get("sender_id") != my_id:
+                            notified_flow.add(mid)
+                            if len(notified_flow) > 400:
+                                notified_flow.clear()
+                            sender = latest.get("sender_name") or "Phone"
+                            if latest.get("has_file"):
+                                saved_p = latest.get("saved_path") or ""
+                                open_dir = str(Path(saved_p).parent) if saved_p else self.config.get("receive_dir", "")
+                                fname = latest.get("file_name") or "File"
+                                self.tray.show_toast(
+                                    f"Auto-Saved from {sender}",
+                                    f"{fname} saved to Downloads/LEHA_AirLink/Flow · Click to open",
+                                    on_click=(lambda d=open_dir: open_folder_in_os(d)),
+                                    play_sound=play_snd,
+                                )
+                            elif latest.get("text"):
+                                snippet = str(latest.get("text"))[:110]
+                                self.tray.show_toast(
+                                    f"Flow from {sender}",
+                                    snippet,
+                                    on_click=self.focus_or_reopen_window,
+                                    play_sound=bool(self.config.get("sound_chat", True)),
+                                )
                 except Exception:
                     continue
         finally:

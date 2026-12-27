@@ -1,7 +1,7 @@
-"""LEHA AirLink - Instant wireless file transfer, two-way dropzone links, and device connectivity suite by LEHA."""
+"""LEHA AirLink - Instant wireless file transfer, private timed links, and device connectivity suite by LEHA."""
 
 __app_name__ = "LEHA AirLink"
-__version__ = "1.4.0"
+__version__ = "1.4.2"
 __author__ = "Le Ha"
 __brand__ = "by LEHA"
 __license__ = "Apache-2.0"

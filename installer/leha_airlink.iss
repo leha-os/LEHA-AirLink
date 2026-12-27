@@ -1,8 +1,8 @@
-﻿[Setup]
+[Setup]
 AppName=LEHA AirLink
-AppVersion=1.4.0
+AppVersion=1.4.2
 AppPublisher=LEHA
-AppCopyright=Copyright © 2026 Le Ha
+AppCopyright=Copyright (c) 2026 Le Ha
 LicenseFile=..\LICENSE
 DefaultDirName={autopf}\LEHA_AirLink
 DefaultGroupName=LEHA AirLink

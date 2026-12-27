@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from .config import ConfigManager, _default_config_dir
 from .events import EventBus
 from .protocol import CHUNK_SIZE
-from .utils import sanitize_filename
+from .utils import resolve_destination_path, sanitize_filename
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
@@ -86,6 +86,7 @@ class FlowChatManager:
             "file_name": rec.get("file_name", ""),
             "file_size": int(rec.get("file_size", 0)),
             "mime": rec.get("mime", ""),
+            "saved_path": rec.get("saved_path", ""),
             "timestamp": float(rec.get("timestamp", 0)),
         }
 
@@ -214,6 +215,17 @@ class FlowChatManager:
                     fp.write(chunk)
                     remaining -= len(chunk)
             os.replace(tmp, dest)
+            saved_download_path = ""
+            if bool(self._config.get("flow_auto_save_downloads", True)):
+                try:
+                    recv_base = Path(self._config.get("receive_dir")) / "Flow"
+                    policy = self._config.get("duplicate_policy", "rename")
+                    dl_target, _ = resolve_destination_path(recv_base, safe_name, policy)
+                    if dl_target is not None:
+                        shutil.copy2(dest, dl_target)
+                        saved_download_path = str(dl_target)
+                except OSError:
+                    saved_download_path = ""
             mime, _ = mimetypes.guess_type(str(dest))
             rec = {
                 "id": mid,
@@ -228,6 +240,7 @@ class FlowChatManager:
                 "file_size": dest.stat().st_size,
                 "mime": mime or "application/octet-stream",
                 "abs_path": str(dest),
+                "saved_path": saved_download_path,
                 "timestamp": time.time(),
             }
             pub = self._append_and_broadcast(rec)

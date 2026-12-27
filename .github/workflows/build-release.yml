@@ -1,4 +1,4 @@
-name: Build LEHA AirLink v1.4.0
+name: Build LEHA AirLink v1.4.2
 
 on:
   workflow_dispatch:
@@ -32,15 +32,15 @@ jobs:
             main.py
       - name: Package Portable ZIP and Inno Setup Installer
         run: |
-          Compress-Archive -Path "dist\LEHA_AirLink\*" -DestinationPath "dist\LEHA_AirLink_v1.4.0_Windows_Portable.zip" -Force
+          Compress-Archive -Path "dist\LEHA_AirLink\*" -DestinationPath "dist\LEHA_AirLink_v1.4.2_Windows_Portable.zip" -Force
           choco install innosetup -y --no-progress
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer\leha_airlink.iss"
       - uses: actions/upload-artifact@v4
         with:
-          name: LEHA_AirLink_v1.4.0_Windows
+          name: LEHA_AirLink_v1.4.2_Windows
           path: |
             dist_setup\LEHA_AirLink_Setup.exe
-            dist\LEHA_AirLink_v1.4.0_Windows_Portable.zip
+            dist\LEHA_AirLink_v1.4.2_Windows_Portable.zip
           if-no-files-found: error
 
   build-android-apk:
@@ -74,11 +74,11 @@ jobs:
         run: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
           if [ -x ./gradlew ]; then ./gradlew assembleDebug --stacktrace --no-daemon; else gradle assembleDebug --stacktrace --no-daemon; fi
-          cp app/build/outputs/apk/debug/app-debug.apk LEHA_AirLink_v1.4.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk LEHA_AirLink_v1.4.2.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: LEHA_AirLink_v1.4.0_Android_APK
-          path: android_app/LEHA_AirLink_v1.4.0.apk
+          name: LEHA_AirLink_v1.4.2_Android_APK
+          path: android_app/LEHA_AirLink_v1.4.2.apk
           if-no-files-found: error
 
   publish-release:
@@ -88,23 +88,23 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
-          name: LEHA_AirLink_v1.4.0_Windows
+          name: LEHA_AirLink_v1.4.2_Windows
           path: release_assets/win
       - uses: actions/download-artifact@v4
         with:
-          name: LEHA_AirLink_v1.4.0_Android_APK
+          name: LEHA_AirLink_v1.4.2_Android_APK
           path: release_assets/apk
       - name: Stage release artifacts
         run: |
           mkdir -p release_assets/out
           find release_assets/win -type f -iname "LEHA_AirLink_Setup.exe" -exec cp {} release_assets/out/LEHA_AirLink_Setup.exe \;
-          find release_assets/win -type f -iname "*Portable.zip" -exec cp {} release_assets/out/LEHA_AirLink_v1.4.0_Windows_Portable.zip \;
-          find release_assets/apk -type f -iname "*.apk" -exec cp {} release_assets/out/LEHA_AirLink_v1.4.0.apk \;
+          find release_assets/win -type f -iname "*Portable.zip" -exec cp {} release_assets/out/LEHA_AirLink_v1.4.2_Windows_Portable.zip \;
+          find release_assets/apk -type f -iname "*.apk" -exec cp {} release_assets/out/LEHA_AirLink_v1.4.2.apk \;
           ls -la release_assets/out
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.0
-          name: LEHA AirLink v1.4.0
+          tag_name: v1.4.2
+          name: LEHA AirLink v1.4.2
           make_latest: true
           generate_release_notes: true
           files: release_assets/out/*

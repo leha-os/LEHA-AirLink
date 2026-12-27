@@ -19,6 +19,7 @@ class WindowsTrayController:
     WM_LBUTTONUP = 0x0202
     WM_LBUTTONDBLCLK = 0x0203
     WM_RBUTTONUP = 0x0205
+    NIN_BALLOONUSERCLICK = 0x0405
 
     NIM_ADD = 0x00000000
     NIM_MODIFY = 0x00000001
@@ -67,6 +68,7 @@ class WindowsTrayController:
         self._started = threading.Event()
         self._lock = threading.Lock()
         self._active = False
+        self._last_toast_action: Optional[Callable[[], None]] = None
 
     def start(self) -> None:
         if os.name != "nt":
@@ -94,10 +96,17 @@ class WindowsTrayController:
             except Exception:
                 pass
 
-    def show_toast(self, title: str, message: str) -> None:
+    def show_toast(self, title: str, message: str, on_click: Optional[Callable[[], None]] = None, play_sound: bool = False) -> None:
         """Display a native Windows tray balloon notification without spawning any subprocess."""
+        self._last_toast_action = on_click
         if os.name != "nt" or not self._hwnd:
             return
+        if play_sound:
+            try:
+                import winsound
+                winsound.MessageBeep(winsound.MB_OK)
+            except Exception:
+                pass
         try:
             import ctypes
             from ctypes import wintypes
@@ -212,6 +221,9 @@ class WindowsTrayController:
                         threading.Thread(target=self._on_open, daemon=True).start()
                     elif evt == self.WM_RBUTTONUP:
                         _show_context_menu(hwnd)
+                    elif evt == self.NIN_BALLOONUSERCLICK:
+                        cb = self._last_toast_action or self._on_open
+                        threading.Thread(target=cb, daemon=True).start()
                     return 0
                 if msg == self.WM_COMMAND:
                     cmd = wparam & 0xFFFF

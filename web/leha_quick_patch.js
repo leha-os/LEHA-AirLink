@@ -22,7 +22,7 @@
       place-items: center; background: rgba(2,6,23,.72); backdrop-filter: blur(5px); padding: 16px;
     }
     #lehaQuickModal {
-      width: 100%; max-width: 640px; max-height: 90vh; overflow-y: auto;
+      width: 100%; max-width: 680px; max-height: 92vh; overflow-y: auto;
       background: #0d1b30; color: #f1f5f9; border: 1px solid rgba(148,163,184,.24);
       border-radius: 20px; padding: 22px; font-family: system-ui, -apple-system, Segoe UI, sans-serif;
       box-shadow: 0 28px 68px rgba(0,0,0,.55);
@@ -40,16 +40,22 @@
     }
     #lehaQuickModal p.sub { margin: 0 0 12px; font-size: 13px; color: #94a3b8; line-height: 1.45; }
     #lehaQuickModal label { display: block; font-size: 12px; color: #cbd5e1; margin: 10px 0 4px; }
-    #lehaQuickModal input[type="text"], #lehaQuickModal input[type="password"], #lehaQuickModal select, #lehaQuickModal input[type="file"] {
+    #lehaQuickModal input[type="text"], #lehaQuickModal input[type="number"], #lehaQuickModal input[type="password"], #lehaQuickModal select, #lehaQuickModal input[type="file"] {
       width: 100%; padding: 9px 11px; border-radius: 10px;
       border: 1px solid rgba(148,163,184,.25); background: #07111f; color: #f1f5f9; font-size: 13px;
     }
-    .lqm-row { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+    .lqm-row { display: flex; gap: 10px; align-items: flex-end; margin-top: 8px; flex-wrap: wrap; }
     .lqm-btn {
       background: linear-gradient(135deg, #14b8a6, #0ea5e9); color: #041322; border: none;
       border-radius: 10px; padding: 10px 16px; font-weight: 700; font-size: 13px; cursor: pointer;
     }
     .lqm-btn.sec { background: rgba(255,255,255,.08); color: #e2e8f0; font-weight: 600; }
+    .lqm-pill {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      margin-right: 6px; background: rgba(56,189,248,.16); color: #7dd3fc;
+    }
+    .lqm-pill.priv { background: rgba(245,158,11,.18); color: #fcd34d; }
+    .lqm-pill.burn { background: rgba(244,63,94,.18); color: #fda4af; }
     .lqm-list { margin-top: 14px; display: grid; gap: 10px; }
     .lqm-item {
       display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;
@@ -59,8 +65,12 @@
     .lqm-item-info { flex: 1 1 280px; min-width: 0; }
     .lqm-item a { color: #38bdf8; word-break: break-all; text-decoration: none; }
     .lqm-item a:hover { text-decoration: underline; }
-    .lqm-qr { width: 84px; height: 84px; background: #fff; border-radius: 10px; padding: 4px; flex-shrink: 0; }
+    .lqm-qr { width: 88px; height: 88px; background: #fff; border-radius: 10px; padding: 4px; flex-shrink: 0; }
     .lqm-qr svg { width: 100%; height: 100%; display: block; }
+    .lqm-priv-box {
+      margin-top: 10px; padding: 10px 12px; border-radius: 12px;
+      background: rgba(245,158,11,.08); border: 1px solid rgba(245,158,11,.25);
+    }
     #lehaNearbyToastWrap {
       position: fixed; top: 16px; right: 16px; z-index: 10000;
       display: grid; gap: 8px; max-width: 360px; pointer-events: none;
@@ -107,25 +117,39 @@
   bar.id = "lehaQuickBar";
   bar.innerHTML = `
     <button class="leha-fab recv" id="lehaOpenDropzoneBtn">Receive Dropzone</button>
-    <button class="leha-fab send" id="lehaOpenSendLinkBtn">Instant Send Link</button>
+    <button class="leha-fab send" id="lehaOpenSendLinkBtn">Instant / Private Share</button>
   `;
   document.body.appendChild(bar);
+
+  const TTL_OPTIONS = `
+    <option value="600">10 minutes</option>
+    <option value="1800">30 minutes</option>
+    <option value="3600" selected>1 hour</option>
+    <option value="21600">6 hours</option>
+    <option value="86400">1 day (24 hours)</option>
+    <option value="259200">3 days</option>
+    <option value="604800">7 days</option>
+    <option value="1209600">14 days</option>
+    <option value="2592000">30 days</option>
+    <option value="custom">Custom time / days...</option>
+    <option value="0">No expiration</option>
+  `;
 
   const bg = document.createElement("div");
   bg.id = "lehaQuickModalBg";
   bg.innerHTML = `
     <div id="lehaQuickModal">
       <div class="lqm-head">
-        <h3>LEHA Quick Share Links</h3>
+        <h3>LEHA Quick &amp; Private Share</h3>
         <button class="lqm-btn sec" id="lqmClose" style="padding:6px 12px">Close</button>
       </div>
       <div class="lqm-tabs">
-        <button class="lqm-tab active" id="tabSendBtn">Send Link (Outbound)</button>
+        <button class="lqm-tab active" id="tabSendBtn">Send Link (Public / Private)</button>
         <button class="lqm-tab" id="tabDropzoneBtn">Receive Dropzone (Inbound)</button>
       </div>
 
       <div id="panelSend">
-        <p class="sub">Share single files, multiple files, or entire folders at full speed via a browser link and QR code — zero app installation needed.</p>
+        <p class="sub">Share files or folders via direct link &amp; QR with Public/Private lock screen, custom time/day expiry, and optional Burn-After-Read download limits.</p>
         <div class="lqm-row">
           <button class="lqm-btn sec" id="lqmPickFilesBtn">Select PC Files (Zero-Copy)</button>
           <button class="lqm-btn sec" id="lqmPickFolderBtn">Select PC Folder</button>
@@ -133,57 +157,103 @@
         </div>
         <label>Or pick a file directly from browser</label>
         <input type="file" id="lqmFile" />
+
         <div class="lqm-row">
           <div style="flex:1">
-            <label>Expiration</label>
-            <select id="lqmTtl">
-              <option value="900">15 minutes</option>
-              <option value="3600" selected>1 hour</option>
-              <option value="86400">24 hours</option>
-              <option value="604800">7 days</option>
-              <option value="0">No expiration</option>
-            </select>
+            <label>Expiration (Time / Days)</label>
+            <select id="lqmTtl">${TTL_OPTIONS}</select>
           </div>
           <div style="flex:1">
-            <label>Custom Alias (optional)</label>
-            <input type="text" id="lqmSlug" placeholder="e.g. project-deck" />
+            <label>Download Limit (Burn After Read)</label>
+            <select id="lqmMaxDl">
+              <option value="0" selected>Unlimited downloads</option>
+              <option value="1">1 download (Burn after read)</option>
+              <option value="3">3 downloads max</option>
+              <option value="5">5 downloads max</option>
+              <option value="10">10 downloads max</option>
+            </select>
           </div>
-          <div style="flex:0.7">
-            <label>PIN (optional)</label>
-            <input type="password" id="lqmPin" placeholder="Optional" />
+          <div style="flex:0.9">
+            <label>Custom Alias (optional)</label>
+            <input type="text" id="lqmSlug" placeholder="e.g. secret-pack" />
           </div>
         </div>
+
+        <div class="lqm-row" id="lqmCustomTtlRow" style="display:none">
+          <div style="flex:1">
+            <label>Custom Duration</label>
+            <input type="number" id="lqmCustomVal" min="1" max="365" value="2" />
+          </div>
+          <div style="flex:1">
+            <label>Unit</label>
+            <select id="lqmCustomUnit">
+              <option value="60">Minutes</option>
+              <option value="3600">Hours</option>
+              <option value="86400" selected>Days</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="lqm-priv-box">
+          <label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;color:#fde68a;font-weight:700">
+            <input type="checkbox" id="lqmPrivate" /> 🔒 Private Share (Hide filename behind passcode lock screen)
+          </label>
+          <div id="lqmPinWrap" style="display:none;margin-top:8px">
+            <input type="text" id="lqmPin" placeholder="Enter passcode (leave blank to auto-generate 6-digit PIN)" />
+          </div>
+        </div>
+
         <label style="display:flex;align-items:center;gap:8px;margin-top:10px;cursor:pointer">
           <input type="checkbox" id="lqmTunnel" checked /> Enable public HTTPS tunnel (works over 4G / external Wi-Fi)
         </label>
         <div class="lqm-row">
-          <button class="lqm-btn" id="lqmCreateSend">Generate Send Link</button>
+          <button class="lqm-btn" id="lqmCreateSend">Generate Share Link</button>
           <span id="lqmStatus" style="font-size:12.5px;color:#94a3b8"></span>
         </div>
         <div class="lqm-list" id="lqmSendList"></div>
       </div>
 
       <div id="panelDropzone" style="display:none">
-        <p class="sub">Need someone to send you large videos or files urgently? Create a high-speed Dropzone link so they can upload straight to your Downloads folder from any phone or PC browser.</p>
+        <p class="sub">Create a high-speed Dropzone link so anyone can batch-upload large videos, photos, or documents straight into your Downloads folder.</p>
         <div class="lqm-row">
           <div style="flex:1.2">
-            <label>Dropzone Label</label>
+            <label>Dropzone Title</label>
             <input type="text" id="dzTitle" placeholder="e.g. Client Video Delivery" />
           </div>
-          <div style="flex:0.9">
-            <label>Expiration</label>
-            <select id="dzTtl">
-              <option value="900">15 minutes</option>
-              <option value="3600" selected>1 hour</option>
-              <option value="86400">24 hours</option>
-              <option value="0">No expiration</option>
-            </select>
+          <div style="flex:1">
+            <label>Expiration (Time / Days)</label>
+            <select id="dzTtl">${TTL_OPTIONS}</select>
           </div>
           <div style="flex:0.7">
-            <label>PIN (optional)</label>
-            <input type="password" id="dzPin" placeholder="Optional" />
+            <label>Max Files</label>
+            <input type="number" id="dzMaxFiles" min="1" max="2000" value="200" />
           </div>
         </div>
+
+        <div class="lqm-row" id="dzCustomTtlRow" style="display:none">
+          <div style="flex:1">
+            <label>Custom Duration</label>
+            <input type="number" id="dzCustomVal" min="1" max="365" value="2" />
+          </div>
+          <div style="flex:1">
+            <label>Unit</label>
+            <select id="dzCustomUnit">
+              <option value="60">Minutes</option>
+              <option value="3600">Hours</option>
+              <option value="86400" selected>Days</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="lqm-priv-box">
+          <label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;color:#fde68a;font-weight:700">
+            <input type="checkbox" id="dzPrivate" /> 🔒 Private Dropzone (Require passcode to upload)
+          </label>
+          <div id="dzPinWrap" style="display:none;margin-top:8px">
+            <input type="text" id="dzPin" placeholder="Enter passcode (leave blank to auto-generate 6-digit PIN)" />
+          </div>
+        </div>
+
         <label style="display:flex;align-items:center;gap:8px;margin-top:10px;cursor:pointer">
           <input type="checkbox" id="dzTunnel" checked /> Enable public HTTPS tunnel (external upload access)
         </label>
@@ -195,6 +265,29 @@
       </div>
     </div>`;
   document.body.appendChild(bg);
+
+  function resolveTtl(selId, valId, unitId) {
+    const raw = document.getElementById(selId).value;
+    if (raw === "custom") {
+      const n = Math.max(1, parseInt(document.getElementById(valId).value, 10) || 1);
+      const u = parseInt(document.getElementById(unitId).value, 10) || 3600;
+      return n * u;
+    }
+    return parseInt(raw, 10) || 0;
+  }
+
+  document.getElementById("lqmTtl").onchange = (e) => {
+    document.getElementById("lqmCustomTtlRow").style.display = e.target.value === "custom" ? "flex" : "none";
+  };
+  document.getElementById("dzTtl").onchange = (e) => {
+    document.getElementById("dzCustomTtlRow").style.display = e.target.value === "custom" ? "flex" : "none";
+  };
+  document.getElementById("lqmPrivate").onchange = (e) => {
+    document.getElementById("lqmPinWrap").style.display = e.target.checked ? "block" : "none";
+  };
+  document.getElementById("dzPrivate").onchange = (e) => {
+    document.getElementById("dzPinWrap").style.display = e.target.checked ? "block" : "none";
+  };
 
   function setTab(tab) {
     activeTab = tab === "dropzone" ? "dropzone" : "send";
@@ -242,12 +335,20 @@
 
       sendList.innerHTML = (d.items || []).map((it) => {
         const link = it.url || it.public_url || it.lan_url;
+        const badges = [
+          it.private ? `<span class="lqm-pill priv">🔒 Private · PIN: ${it.pin_code || "***"}</span>` : `<span class="lqm-pill">🌐 Public</span>`,
+          it.max_downloads > 0 ? `<span class="lqm-pill burn">🔥 ${it.downloads}/${it.max_downloads} DL</span>` : "",
+        ].join("");
+        const copyText = it.private && it.pin_code ? `${link}\nPIN: ${it.pin_code}` : link;
         return `<div class="lqm-item">
           <div class="lqm-item-info">
-            <div><b>${it.filename}</b> (${it.size_text}) · ${it.expiry_text} · ${it.downloads} downloads${it.pin_protected ? " · PIN" : ""}</div>
+            <div style="margin-bottom:4px">${badges}</div>
+            <div><b>${it.filename}</b> (${it.size_text}) · ${it.expiry_text} · ${it.downloads} downloads</div>
             <div style="margin:6px 0"><a href="${link}" target="_blank">${link}</a></div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="lqm-btn sec" style="padding:5px 10px;font-size:12px" data-copy="${link}">Copy Link</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="lqm-btn sec" style="padding:5px 10px;font-size:12px" data-copy="${encodeURIComponent(copyText)}">${it.private ? "Copy Link + PIN" : "Copy Link"}</button>
+              <button class="lqm-btn sec" style="padding:5px 10px;font-size:12px" data-dl-qr="${encodeURIComponent(it.filename)}" data-qr-url="${encodeURIComponent(link)}">Download QR</button>
+              <button class="lqm-btn sec" style="padding:5px 10px;font-size:12px" data-ext-send="${it.id}">+1 Day</button>
               <button class="lqm-btn sec" style="padding:5px 10px;font-size:12px" data-del-send="${it.id}">Revoke</button>
             </div>
           </div>
@@ -257,14 +358,21 @@
 
       dzList.innerHTML = (d.dropzones || []).map((dz) => {
         const link = dz.url || dz.public_url || dz.lan_url;
+        const badge = dz.private
+          ? `<span class="lqm-pill priv">🔒 Private · PIN: ${dz.pin_code || "***"}</span>`
+          : `<span class="lqm-pill">🌐 Public Dropzone</span>`;
+        const copyText = dz.private && dz.pin_code ? `${link}\nPIN: ${dz.pin_code}` : link;
         const recent = (dz.received_files || []).slice(0, 3).map((f) => `${f.filename} (${f.size_text})`).join(", ");
         return `<div class="lqm-item">
           <div class="lqm-item-info">
-            <div><b>${dz.title}</b> · ${dz.received_count}/${dz.max_files} files (${dz.received_size_text}) · ${dz.expiry_text}${dz.pin_protected ? " · PIN" : ""}</div>
+            <div style="margin-bottom:4px">${badge}</div>
+            <div><b>${dz.title}</b> · ${dz.received_count}/${dz.max_files} files (${dz.received_size_text}) · ${dz.expiry_text}</div>
             <div style="margin:6px 0"><a href="${link}" target="_blank">${link}</a></div>
             ${recent ? `<div style="color:#10b981;font-size:12px;margin-bottom:6px">Received: ${recent}</div>` : ""}
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="lqm-btn sec" style="padding:5px 10px;font-size:12px" data-copy="${link}">Copy Upload Link</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="lqm-btn sec" style="padding:5px 10px;font-size:12px" data-copy="${encodeURIComponent(copyText)}">${dz.private ? "Copy Link + PIN" : "Copy Upload Link"}</button>
+              <button class="lqm-btn sec" style="padding:5px 10px;font-size:12px" data-dl-qr="${encodeURIComponent(dz.title)}" data-qr-url="${encodeURIComponent(link)}">Download QR</button>
+              <button class="lqm-btn sec" style="padding:5px 10px;font-size:12px" data-ext-dz="${dz.id}">+1 Day</button>
               <button class="lqm-btn sec" style="padding:5px 10px;font-size:12px" data-open-dir="${encodeURIComponent(dz.dest_dir)}">Open Folder</button>
               <button class="lqm-btn sec" style="padding:5px 10px;font-size:12px" data-del-dz="${dz.id}">Close</button>
             </div>
@@ -275,10 +383,62 @@
 
       bg.querySelectorAll("[data-copy]").forEach((btn) => {
         btn.onclick = async () => {
-          try { await navigator.clipboard.writeText(btn.dataset.copy); } catch (_) {}
+          try { await navigator.clipboard.writeText(decodeURIComponent(btn.dataset.copy)); } catch (_) {}
           const old = btn.textContent;
           btn.textContent = "Copied!";
           setTimeout(() => { btn.textContent = old; }, 1200);
+        };
+      });
+      bg.querySelectorAll("[data-dl-qr]").forEach((btn) => {
+        btn.onclick = () => {
+          const card = btn.closest(".lqm-item");
+          const svg = card ? card.querySelector(".lqm-qr svg") : null;
+          if (!svg) return;
+          const label = decodeURIComponent(btn.dataset.dlQr || "LEHA_AirLink");
+          const url = decodeURIComponent(btn.dataset.qrUrl || "");
+          const svgStr = new XMLSerializer().serializeToString(svg);
+          const blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
+          const objUrl = URL.createObjectURL(blob);
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement("canvas");
+            canvas.width = 760; canvas.height = 920;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = "#0f766e";
+            ctx.font = "bold 26px system-ui, sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText("LEHA AirLink · by LEHA", 380, 56);
+            ctx.fillStyle = "#0f172a";
+            ctx.font = "bold 32px system-ui, sans-serif";
+            ctx.fillText(label.slice(0, 32), 380, 102);
+            ctx.drawImage(img, 80, 130, 600, 600);
+            ctx.fillStyle = "#475569";
+            ctx.font = "20px system-ui, sans-serif";
+            ctx.fillText(url.slice(0, 54), 380, 790);
+            ctx.fillStyle = "#64748b";
+            ctx.font = "18px system-ui, sans-serif";
+            ctx.fillText("Scan with phone camera · No app required", 380, 836);
+            URL.revokeObjectURL(objUrl);
+            const a = document.createElement("a");
+            a.download = "LEHA_AirLink_QR_" + label.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 24) + ".png";
+            a.href = canvas.toDataURL("image/png");
+            a.click();
+          };
+          img.src = objUrl;
+        };
+      });
+      bg.querySelectorAll("[data-ext-send]").forEach((btn) => {
+        btn.onclick = async () => {
+          await fetch("/api/quick-share/extend", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: btn.dataset.extSend, extra_seconds: 86400 }) });
+          refreshAll();
+        };
+      });
+      bg.querySelectorAll("[data-ext-dz]").forEach((btn) => {
+        btn.onclick = async () => {
+          await fetch("/api/dropzone/extend", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: btn.dataset.extDz, extra_seconds: 86400 }) });
+          refreshAll();
         };
       });
       bg.querySelectorAll("[data-del-send]").forEach((btn) => {
@@ -311,9 +471,11 @@
   document.getElementById("lqmCreateSend").onclick = async () => {
     const st = document.getElementById("lqmStatus");
     const fi = document.getElementById("lqmFile");
-    const ttl = parseInt(document.getElementById("lqmTtl").value, 10) || 0;
+    const ttl = resolveTtl("lqmTtl", "lqmCustomVal", "lqmCustomUnit");
     const slug = document.getElementById("lqmSlug").value.trim();
-    const pin = document.getElementById("lqmPin").value.trim();
+    const isPriv = document.getElementById("lqmPrivate").checked;
+    const pin = isPriv ? document.getElementById("lqmPin").value.trim() : "";
+    const maxDl = parseInt(document.getElementById("lqmMaxDl").value, 10) || 0;
     const wantTunnel = document.getElementById("lqmTunnel").checked;
 
     if (selectedLocalPaths.length > 0) {
@@ -321,13 +483,15 @@
       const d = await (await fetch("/api/quick-share/from-paths", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ paths: selectedLocalPaths, ttl_seconds: ttl, custom_slug: slug, pin, start_tunnel: wantTunnel }),
+        body: JSON.stringify({ paths: selectedLocalPaths, ttl_seconds: ttl, custom_slug: slug, pin, private: isPriv, max_downloads: maxDl, start_tunnel: wantTunnel }),
       })).json();
       if (!d.ok) { st.textContent = "Error: " + (d.error || "Failed"); return; }
       selectedLocalPaths = [];
       document.getElementById("lqmPickedCount").textContent = "";
-      try { await navigator.clipboard.writeText(d.public_url || d.lan_url); } catch (_) {}
-      st.textContent = d.public_url ? "Public HTTPS link copied!" : "Link ready (starting public HTTPS tunnel...)";
+      const link = d.public_url || d.lan_url;
+      const pinCode = d.item && d.item.pin_code ? d.item.pin_code : "";
+      try { await navigator.clipboard.writeText(pinCode ? `${link}\nPIN: ${pinCode}` : link); } catch (_) {}
+      st.textContent = pinCode ? `Private link + PIN (${pinCode}) copied!` : (d.public_url ? "Public HTTPS link copied!" : "Link ready (starting public HTTPS tunnel...)");
       refreshAll();
       return;
     }
@@ -342,37 +506,49 @@
         "X-TTL-Seconds": String(ttl),
         "X-Custom-Slug": encodeURIComponent(slug),
         "X-Share-Pin": encodeURIComponent(pin),
+        "X-Private-Share": isPriv ? "1" : "0",
+        "X-Max-Downloads": String(maxDl),
         "X-Start-Tunnel": wantTunnel ? "1" : "0",
       },
       body: f,
     })).json();
     if (!d.ok) { st.textContent = "Error: " + (d.error || "Failed"); return; }
     fi.value = "";
-    try { await navigator.clipboard.writeText(d.public_url || d.lan_url); } catch (_) {}
-    st.textContent = d.public_url ? "Public HTTPS link copied!" : "Link ready (starting public HTTPS tunnel...)";
+    const link = d.public_url || d.lan_url;
+    const pinCode = d.item && d.item.pin_code ? d.item.pin_code : "";
+    try { await navigator.clipboard.writeText(pinCode ? `${link}\nPIN: ${pinCode}` : link); } catch (_) {}
+    st.textContent = pinCode ? `Private link + PIN (${pinCode}) copied!` : (d.public_url ? "Public HTTPS link copied!" : "Link ready (starting public HTTPS tunnel...)");
     refreshAll();
   };
 
   document.getElementById("dzCreateBtn").onclick = async () => {
     const st = document.getElementById("dzStatus");
     st.textContent = "Creating Dropzone...";
+    const ttl = resolveTtl("dzTtl", "dzCustomVal", "dzCustomUnit");
+    const isPriv = document.getElementById("dzPrivate").checked;
+    const pin = isPriv ? document.getElementById("dzPin").value.trim() : "";
+    const maxFiles = Math.max(1, parseInt(document.getElementById("dzMaxFiles").value, 10) || 200);
     const d = await (await fetch("/api/dropzone/create", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         title: document.getElementById("dzTitle").value.trim() || "Instant Dropzone",
-        ttl_seconds: parseInt(document.getElementById("dzTtl").value, 10) || 0,
-        pin: document.getElementById("dzPin").value.trim(),
+        ttl_seconds: ttl,
+        pin,
+        private: isPriv,
+        max_files: maxFiles,
         start_tunnel: document.getElementById("dzTunnel").checked,
       }),
     })).json();
     if (!d.ok) { st.textContent = "Error: " + (d.error || "Failed"); return; }
-    try { await navigator.clipboard.writeText(d.public_url || d.lan_url); } catch (_) {}
-    st.textContent = d.public_url ? "Dropzone HTTPS link copied!" : "Dropzone ready (starting public HTTPS tunnel...)";
+    const link = d.public_url || d.lan_url;
+    const pinCode = d.dropzone && d.dropzone.pin_code ? d.dropzone.pin_code : "";
+    try { await navigator.clipboard.writeText(pinCode ? `${link}\nPIN: ${pinCode}` : link); } catch (_) {}
+    st.textContent = pinCode ? `Private Dropzone + PIN (${pinCode}) copied!` : (d.public_url ? "Dropzone HTTPS link copied!" : "Dropzone ready (starting public HTTPS tunnel...)");
     refreshAll();
   };
 
-  // Subscribe to SSE stream (handles JSON-wrapped events from EventBus)
+  // Subscribe to SSE stream
   try {
     const es = new EventSource("/api/events");
     es.onmessage = (ev) => {

@@ -1,7 +1,11 @@
-"""Thread-safe persistent configuration storage with atomic disk commits."""
+"""Thread-safe persistent configuration storage with atomic disk commits.
+
+Copyright © 2026 Le Ha. Licensed under the Apache License, Version 2.0.
+"""
 
 import json
 import os
+import secrets
 import socket
 import threading
 import uuid
@@ -30,13 +34,15 @@ class ConfigManager:
     DEFAULTS: Dict[str, Any] = {
         "device_id": "",
         "device_name": "",
-        "start_with_windows": False,
-        "start_minimized": False,
+        "mobile_bridge_token": "",
+        "start_with_windows": True,
+        "start_minimized": True,
         "keep_background_service": True,
         "sound_transfer": True,
         "receive_dir": "",
         "media_sync_dir": "",
         "separate_mobile_media": False,
+        "flow_auto_save_downloads": True,
         "duplicate_policy": "rename",
         "chat_lan_enabled": True,
         "chat_remote_enabled": False,
@@ -44,8 +50,8 @@ class ConfigManager:
         "remote_room_code": "leha-vault",
         "sound_chat": True,
         "pair_pin": "",
-        "confirm_incoming": True,
-        "auto_accept_pin": False,
+        "confirm_incoming": False,
+        "auto_accept_pin": True,
         "mobile_bridge_enabled": True,
         "pc_browse_enabled": True,
         "pc_browse_scope": "full",
@@ -82,6 +88,8 @@ class ConfigManager:
                 merged["device_id"] = uuid.uuid4().hex[:12]
             if not merged.get("device_name"):
                 merged["device_name"] = socket.gethostname() or "LEHA-Node"
+            if not merged.get("mobile_bridge_token"):
+                merged["mobile_bridge_token"] = secrets.token_urlsafe(6).replace("-", "").replace("_", "")[:8].lower()
             if not merged.get("receive_dir"):
                 merged["receive_dir"] = _default_receive_dir()
             if not merged.get("media_sync_dir"):

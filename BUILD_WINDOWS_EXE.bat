@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 echo ============================================================
-echo   LEHA AirLink v1.4.0 - Fast Native Windows Builder (onedir)
+echo   LEHA AirLink v1.4.2 - Fast Native Windows Builder (onedir)
 echo ============================================================
 echo.
 

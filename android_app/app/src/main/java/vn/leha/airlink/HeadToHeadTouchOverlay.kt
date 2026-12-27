@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,10 +37,13 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.outlined.TabletAndroid
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,15 +65,34 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+private fun formatBeamBytes(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format("%.1f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format("%.1f MB", mb)
+    return String.format("%.2f GB", mb / 1024.0)
+}
+
 /**
- * Full-screen luminous top-edge plasma aura + ripple shockwave overlay inspired by iPhone NameDrop.
- * Anchors glow at the top center bezel where two phones touch head-to-head.
+ * Interactive full-screen NameDrop/AirDrop-inspired luminous top-edge plasma overlay.
+ * Supports:
+ * - READY: Live nearby peer pills + "Choose Files to Beam"
+ * - INCOMING_OFFER: Real Accept & Decline buttons with sender & file preview
+ * - WAITING_ACCEPT: Pulsing top-edge aura waiting for receiver
+ * - TRANSFERRING: Synchronized live progress bar + MB/s on both devices
+ * - COMPLETED: Emerald burst + Done button
  */
 @Composable
 fun HeadToHeadTouchOverlay(
     uiState: TouchBeamUiState,
-    actionLabel: String = "",
-    onActionClick: (() -> Unit)? = null,
+    nearbyPeers: List<MeshDeviceItem> = emptyList(),
+    onSelectPeer: ((MeshDeviceItem) -> Unit)? = null,
+    primaryActionLabel: String = "",
+    onPrimaryAction: (() -> Unit)? = null,
+    onAcceptOffer: (() -> Unit)? = null,
+    onDeclineOffer: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val visible = uiState.phase != TouchBeamPhase.IDLE
@@ -76,14 +101,14 @@ fun HeadToHeadTouchOverlay(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "shimmer"
     )
     val breathe by infinite.animateFloat(
         initialValue = 0.92f,
-        targetValue = 1.08f,
+        targetValue = 1.09f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -107,95 +132,89 @@ fun HeadToHeadTouchOverlay(
         }
     }
 
+    val isDone = uiState.phase == TouchBeamPhase.COMPLETED
+    val primaryGlow = if (isDone) Color(0xFF10B981) else Color(0xFF38BDF8)
+    val secondaryGlow = if (isDone) Color(0xFF34D399) else Color(0xFF14B8A6)
+
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(tween(200)),
         exit = fadeOut(tween(260))
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Luminous plasma glow + shockwave + converging particles from top bezel
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
                 val origin = Offset(w * 0.5f, 0f)
-                val baseRadius = (w * 0.52f + h * 0.24f * smoothIntensity) * breathe
+                val baseRadius = (w * 0.54f + h * 0.25f * smoothIntensity) * breathe
 
-                // Dim top vignette so neon glow pops cleanly
                 drawRect(
                     brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xB8030A18),
-                            Color(0x55041022),
-                            Color.Transparent
-                        ),
+                        colors = listOf(Color(0xC8030A18), Color(0x66041022), Color.Transparent),
                         startY = 0f,
-                        endY = h * 0.55f
+                        endY = h * 0.62f
                     )
                 )
 
-                // Outer indigo/cyan aurora bloom
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xCC38BDF8),
-                            Color(0x9914B8A6),
+                            primaryGlow.copy(alpha = 0.82f),
+                            secondaryGlow.copy(alpha = 0.58f),
                             Color(0x556366F1),
                             Color.Transparent
                         ),
                         center = origin,
-                        radius = baseRadius * 1.25f
+                        radius = baseRadius * 1.28f
                     ),
-                    radius = baseRadius * 1.25f,
+                    radius = baseRadius * 1.28f,
                     center = origin
                 )
 
-                // Bright white-cyan core right at the touching top bezel
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
                             Color(0xF5FFFFFF),
-                            Color(0xCC67E8F9),
-                            Color(0x662DD4BF),
+                            primaryGlow.copy(alpha = 0.78f),
+                            secondaryGlow.copy(alpha = 0.4f),
                             Color.Transparent
                         ),
                         center = origin,
-                        radius = baseRadius * 0.48f
+                        radius = baseRadius * 0.46f
                     ),
-                    radius = baseRadius * 0.48f,
+                    radius = baseRadius * 0.46f,
                     center = origin
                 )
 
-                // Converging / radiating luminous energy particles
                 val particleCount = 18
                 for (i in 0 until particleCount) {
                     val phase = (shimmer + i / particleCount.toFloat()) % 1f
                     val angle = (PI * 0.14 + (PI * 0.72) * (i.toFloat() / (particleCount - 1)))
                     val distFrac = if (uiState.incoming) phase else (1f - phase)
-                    val dist = distFrac * baseRadius * 0.95f
+                    val dist = distFrac * baseRadius * 0.96f
                     val px = origin.x + (cos(angle) * dist).toFloat()
                     val py = origin.y + (sin(angle) * dist).toFloat()
                     val alpha = (sin(phase * PI).toFloat() * smoothIntensity).coerceIn(0f, 1f)
-                    val r = (3.5f + (1f - distFrac) * 6.5f)
+                    val r = 3.5f + (1f - distFrac) * 6.5f
                     drawCircle(
-                        color = if (i % 2 == 0) Color(0xFF67E8F9).copy(alpha = alpha) else Color(0xFFA7F3D0).copy(alpha = alpha),
+                        color = if (i % 2 == 0) primaryGlow.copy(alpha = alpha) else Color(0xFFA7F3D0).copy(alpha = alpha),
                         radius = r,
                         center = Offset(px, py)
                     )
                 }
 
-                // Concentric shockwave ripples expanding downward upon lock/beam
                 val wave = shockwave.value
                 if (wave > 0.01f && wave < 0.99f) {
                     val waveAlpha = (1f - wave).coerceIn(0f, 1f)
-                    val ringRadius = w * 0.18f + (h * 0.65f * wave)
+                    val ringRadius = w * 0.16f + (h * 0.68f * wave)
                     drawCircle(
-                        color = Color(0xFF67E8F9).copy(alpha = waveAlpha * 0.85f),
+                        color = primaryGlow.copy(alpha = waveAlpha * 0.88f),
                         radius = ringRadius,
                         center = origin,
                         style = Stroke(width = (10f * waveAlpha).coerceAtLeast(2f))
                     )
                     drawCircle(
-                        color = Color(0xFFFFFFFF).copy(alpha = waveAlpha * 0.6f),
+                        color = Color.White.copy(alpha = waveAlpha * 0.62f),
                         radius = ringRadius * 0.78f,
                         center = origin,
                         style = Stroke(width = (5f * waveAlpha).coerceAtLeast(1.5f))
@@ -203,54 +222,53 @@ fun HeadToHeadTouchOverlay(
                 }
             }
 
-            // Floating NameDrop-style glass status pill near top edge
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 26.dp, start = 18.dp, end = 18.dp)
+                    .padding(top = 24.dp, start = 16.dp, end = 16.dp)
                     .fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = Color(0xE80A192F),
-                border = BorderStroke(1.2.dp, Color(0x8838BDF8)),
-                shadowElevation = 14.dp
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xF008162A),
+                border = BorderStroke(1.2.dp, primaryGlow.copy(alpha = 0.65f)),
+                shadowElevation = 16.dp
             ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(42.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(Color(0xFF14B8A6), Color(0xFF0EA5E9))
-                                        )
-                                    ),
+                                    .background(Brush.linearGradient(listOf(secondaryGlow, primaryGlow))),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = when (uiState.phase) {
                                         TouchBeamPhase.COMPLETED -> Icons.Outlined.CheckCircle
-                                        TouchBeamPhase.BEAMING, TouchBeamPhase.LOCKING -> Icons.Outlined.Bolt
+                                        TouchBeamPhase.TRANSFERRING, TouchBeamPhase.WAITING_ACCEPT -> Icons.Outlined.Bolt
                                         else -> Icons.Outlined.Smartphone
                                     },
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = Color(0xFF041322),
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = uiState.peer?.name ?: "LEHA Touch Beam",
+                                    text = when (uiState.phase) {
+                                        TouchBeamPhase.INCOMING_OFFER -> "Touch Beam from ${uiState.peer?.name ?: "Nearby Device"}"
+                                        TouchBeamPhase.COMPLETED -> "Transfer Complete"
+                                        else -> uiState.peer?.name ?: "LEHA Touch Beam"
+                                    },
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.5.sp,
@@ -258,32 +276,187 @@ fun HeadToHeadTouchOverlay(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = uiState.statusText.ifBlank { "Head-to-head wireless transfer ready" },
-                                    color = Color(0xFF94A3B8),
+                                    text = uiState.statusText.ifBlank { "Hold phones top-to-top to transfer" },
+                                    color = Color(0xFFCBD5E1),
                                     fontSize = 12.5.sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                        IconButton(onClick = onDismiss) {
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Outlined.Close, contentDescription = "Close", tint = Color(0xFF94A3B8))
                         }
                     }
 
-                    if (actionLabel.isNotBlank() && onActionClick != null && uiState.phase != TouchBeamPhase.COMPLETED) {
-                        Spacer(Modifier.height(10.dp))
-                        Button(
-                            onClick = onActionClick,
-                            modifier = Modifier.fillMaxWidth().height(42.dp),
+                    // File preview summary for offers / transfers
+                    if (uiState.fileCount > 0 && uiState.phase in setOf(
+                            TouchBeamPhase.INCOMING_OFFER,
+                            TouchBeamPhase.WAITING_ACCEPT,
+                            TouchBeamPhase.TRANSFERRING
+                        )
+                    ) {
+                        val sizeStr = formatBeamBytes(uiState.totalBytes)
+                        val preview = uiState.fileNames.take(3).joinToString(", ") +
+                            if (uiState.fileNames.size > 3) " +${uiState.fileNames.size - 3} more" else ""
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF14B8A6),
-                                contentColor = Color(0xFF041322)
-                            )
+                            color = Color(0x99020A18),
+                            border = BorderStroke(1.dp, Color(0x3394A3B8))
                         ) {
-                            Text(actionLabel, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                            Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = "${uiState.fileCount} file(s)" + if (sizeStr.isNotBlank()) " · $sizeStr" else "",
+                                    color = Color(0xFF67E8F9),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp
+                                )
+                                if (preview.isNotBlank()) {
+                                    Text(
+                                        text = preview,
+                                        color = Color(0xFFE2E8F0),
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
+                    }
+
+                    // READY state: show live nearby peer pills so user can tap target directly if desired
+                    if (uiState.phase == TouchBeamPhase.READY && nearbyPeers.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(nearbyPeers.filter { it.online && it.deviceType != "pc" }, key = { it.deviceId }) { dev ->
+                                val selected = uiState.peer?.deviceId == dev.deviceId
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onSelectPeer?.invoke(dev) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) Color(0xFF14B8A6) else Color(0x4438BDF8),
+                                    border = BorderStroke(1.dp, if (selected) Color.White else Color(0x5538BDF8))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            if (dev.deviceType == "tablet") Icons.Outlined.TabletAndroid else Icons.Outlined.Smartphone,
+                                            contentDescription = null,
+                                            tint = if (selected) Color(0xFF041322) else Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = dev.name,
+                                            color = if (selected) Color(0xFF041322) else Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.5.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Live progress bar during TRANSFERRING
+                    if (uiState.phase == TouchBeamPhase.TRANSFERRING) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LinearProgressIndicator(
+                                progress = { (uiState.progress / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp)),
+                                color = Color(0xFF14B8A6),
+                                trackColor = Color(0x3394A3B8)
+                            )
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    text = "${uiState.completedCount}/${uiState.fileCount} files · ${uiState.progress}%",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (uiState.speedMbps > 0.05) {
+                                    Text(
+                                        text = String.format("%.1f MB/s", uiState.speedMbps),
+                                        color = Color(0xFF5EEAD4),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Action buttons per phase
+                    when (uiState.phase) {
+                        TouchBeamPhase.INCOMING_OFFER -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onDeclineOffer?.invoke() ?: onDismiss() },
+                                    modifier = Modifier.weight(1f).height(44.dp),
+                                    shape = RoundedCornerShape(13.dp),
+                                    border = BorderStroke(1.dp, Color(0x66FB7185))
+                                ) {
+                                    Text("Decline", color = Color(0xFFFDA4AF), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                                Button(
+                                    onClick = { onAcceptOffer?.invoke() },
+                                    modifier = Modifier.weight(1f).height(44.dp),
+                                    shape = RoundedCornerShape(13.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF14B8A6),
+                                        contentColor = Color(0xFF041322)
+                                    )
+                                ) {
+                                    Text("Accept", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                }
+                            }
+                        }
+                        TouchBeamPhase.WAITING_ACCEPT -> {
+                            OutlinedButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.fillMaxWidth().height(42.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, Color(0x5594A3B8))
+                            ) {
+                                Text("Cancel", color = Color(0xFFE2E8F0), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        TouchBeamPhase.COMPLETED, TouchBeamPhase.DECLINED -> {
+                            Button(
+                                onClick = onDismiss,
+                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                shape = RoundedCornerShape(13.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isDone) Color(0xFF10B981) else Color(0xFF334155),
+                                    contentColor = if (isDone) Color(0xFF041322) else Color.White
+                                )
+                            ) {
+                                Text(if (isDone) "Done" else "Close", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+                        }
+                        TouchBeamPhase.READY -> {
+                            if (primaryActionLabel.isNotBlank() && onPrimaryAction != null) {
+                                Button(
+                                    onClick = onPrimaryAction,
+                                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                                    shape = RoundedCornerShape(13.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF14B8A6),
+                                        contentColor = Color(0xFF041322)
+                                    )
+                                ) {
+                                    Text(primaryActionLabel, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                            }
+                        }
+                        else -> {}
                     }
                 }
             }

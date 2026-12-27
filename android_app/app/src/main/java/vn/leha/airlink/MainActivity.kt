@@ -568,11 +568,26 @@ fun LehaAirLinkAppRoot() {
         mergeMeshDevices(hubDevs)
     }
 
-    // Auto-start embedded Serverless P2P node on app launch so Z Fold 7 & Tab S9 connect automatically without Laptop
+    // Auto-start embedded Serverless P2P node on app launch so Z Fold & Tab S9 connect automatically without Laptop
     LaunchedEffect(Unit) {
         PhoneFileServer.start(context)
+        NearbyRadarManager.startBleRadar(context)
         phoneServerOn = PhoneFileServer.isRunning()
         mergeMeshDevices(emptyList())
+        // Instant AirDrop/Quick Share fallback: if router drops UDP/mDNS, sweep /24 once after 1.8s
+        delay(1800)
+        if (PhoneFileServer.getLiveDirectPeers().none { it.online }) {
+            LanBridgeClient.scanLanForAndroidPeers(context)
+            mergeMeshDevices(emptyList())
+        }
+    }
+
+    // Reactive instant UI update whenever BLE / mDNS / UDP / LAN scan discovers a peer
+    val liveDirectPeers by PhoneFileServer.peersFlow.collectAsState()
+    LaunchedEffect(liveDirectPeers) {
+        if (liveDirectPeers.isNotEmpty()) {
+            mergeMeshDevices(emptyList())
+        }
     }
 
     // Continuous discovery & sync loop (runs even when bridgeUrl is empty for Serverless Android-to-Android P2P!)
@@ -740,26 +755,24 @@ fun LehaAirLinkAppRoot() {
         if (uris.isNotEmpty()) uploadUrisFast(uris, null)
     }
     var pendingTouchPeer by remember { mutableStateOf<MeshDeviceItem?>(null) }
-    val touchBeamPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val peer = pendingTouchPeer
-        if (uris.isNotEmpty() && peer != null) {
-            selectedTargetId = peer.deviceId
-            uploadUrisFast(uris, null)
-        }
-    }
     val touchEngine = remember(context) {
         val act = context as? Activity
         if (act != null) {
             ProximityTouchEngine(
                 activity = act,
                 scope = scope,
-                peersProvider = { meshDevices },
-                onBeamLocked = { peer ->
-                    selectedTargetId = peer.deviceId
-                    pendingTouchPeer = peer
-                }
+                peersProvider = { meshDevices }
             )
         } else null
+    }
+    val touchBeamPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val peer = pendingTouchPeer ?: touchEngine?.state?.value?.peer
+        if (uris.isNotEmpty() && peer != null) {
+            selectedTargetId = peer.deviceId
+            touchEngine?.sendOfferAndBeam(peer, uris)
+        } else if (uris.isNotEmpty()) {
+            Toast.makeText(context, "Select an online nearby phone/tablet first.", Toast.LENGTH_SHORT).show()
+        }
     }
     val touchBeamState = touchEngine?.state?.collectAsState()?.value ?: TouchBeamUiState()
     DisposableEffect(touchEngine) {
@@ -860,7 +873,7 @@ fun LehaAirLinkAppRoot() {
                     }
                     Spacer(Modifier.width(6.dp))
                     OutlinedIconButton(
-                        onClick = { touchEngine?.triggerManualBeam() },
+                        onClick = { touchEngine?.openTouchBeamPanel() },
                         modifier = Modifier.size(38.dp),
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, ColorBorder),
@@ -1731,7 +1744,27 @@ fun LehaAirLinkAppRoot() {
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    PeerQrCodeBox(content = myPeerQr, sizeDp = 136)
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        PeerQrCodeBox(content = myPeerQr, sizeDp = 136)
+                                        OutlinedButton(
+                                            onClick = {
+                                                val ok = saveQrCardToGallery(context, myPeerQr, localDeviceName)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (ok) "Saved QR to Pictures/LEHA AirLink" else "Connect Wi-Fi first",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            },
+                                            modifier = Modifier.width(136.dp).height(34.dp),
+                                            shape = RoundedCornerShape(9.dp),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                            border = BorderStroke(1.dp, ColorTeal)
+                                        ) {
+                                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(14.dp), tint = ColorTeal)
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Save QR", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = ColorTeal)
+                                        }
+                                    }
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(localDeviceName, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ColorTextPrimary)
                                         Text(
@@ -1999,19 +2032,26 @@ fun LehaAirLinkAppRoot() {
         }
     }
 
-    // 3B. App Info, Diagnostics & MIT License Modal
+    // 3B. App Info, Diagnostics & Apache-2.0 License Modal
     if (showQuickLinksModal) {
         AndroidQuickLinkDialog(onDismiss = { showQuickLinksModal = false })
     }
 
     HeadToHeadTouchOverlay(
         uiState = touchBeamState,
-        actionLabel = if (touchBeamState.peer != null && !touchBeamState.incoming) "Choose Files to Beam" else "",
-        onActionClick = {
+        nearbyPeers = meshDevices,
+        onSelectPeer = { touchEngine?.selectPeer(it) },
+        primaryActionLabel = if (touchBeamState.peer != null && !touchBeamState.incoming) {
+            "Choose Files to Beam to ${touchBeamState.peer?.name}"
+        } else {
+            ""
+        },
+        onPrimaryAction = {
             pendingTouchPeer = touchBeamState.peer
             touchBeamPicker.launch(arrayOf("*/*"))
-            touchEngine?.markCompleted("Transfer started to ${touchBeamState.peer?.name ?: "peer"}")
         },
+        onAcceptOffer = { touchEngine?.acceptIncomingOffer() },
+        onDeclineOffer = { touchEngine?.declineIncomingOffer() },
         onDismiss = { touchEngine?.dismiss() }
     )
 

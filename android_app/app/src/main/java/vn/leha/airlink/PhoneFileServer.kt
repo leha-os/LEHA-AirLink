@@ -4,6 +4,12 @@ import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
@@ -49,6 +55,10 @@ data class PhoneQuickSendItem(
     val names: List<String>,
     val totalBytes: Long,
     val expiresAtMs: Long,
+    val pin: String = "",
+    val isPrivate: Boolean = false,
+    val maxDownloads: Int = 0,
+    val downloads: Int = 0,
     val createdAtMs: Long = System.currentTimeMillis()
 )
 
@@ -58,6 +68,24 @@ data class PhoneDropzoneItem(
     val pin: String,
     val expiresAtMs: Long,
     val receivedCount: Int = 0,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+
+data class TouchBeamOffer(
+    val sessionId: String,
+    val senderId: String,
+    val senderName: String,
+    val senderIp: String,
+    val senderPort: Int,
+    val fileNames: List<String>,
+    val fileCount: Int,
+    val totalBytes: Long,
+    val status: String = "pending", // pending | accepted | declined | transferring | completed
+    val progress: Int = 0,
+    val completedCount: Int = 0,
+    val currentFile: String = "",
+    val speedMbps: Double = 0.0,
     val createdAtMs: Long = System.currentTimeMillis()
 )
 
@@ -74,19 +102,60 @@ object PhoneFileServer {
     private var appContext: Context? = null
     private val pool = Executors.newCachedThreadPool()
 
+    private const val NSD_SERVICE_TYPE = "_leha-airlink._tcp."
     private val discoveredAndroidPeers = ConcurrentHashMap<String, Pair<MeshDeviceItem, Long>>()
+    private val _peersFlow = MutableStateFlow<List<MeshDeviceItem>>(emptyList())
+    val peersFlow: StateFlow<List<MeshDeviceItem>> = _peersFlow.asStateFlow()
+
     private val quickSendLinks = ConcurrentHashMap<String, PhoneQuickSendItem>()
     private val dropzones = ConcurrentHashMap<String, PhoneDropzoneItem>()
-    private val _incomingTouchBeam = MutableStateFlow<MeshDeviceItem?>(null)
-    val incomingTouchBeam: StateFlow<MeshDeviceItem?> = _incomingTouchBeam.asStateFlow()
 
-    fun createQuickSendLink(context: Context, uris: List<Uri>, ttlSeconds: Long = 3600L): PhoneQuickSendItem {
+    private val touchSessions = ConcurrentHashMap<String, TouchBeamOffer>()
+    private val _incomingTouchOffer = MutableStateFlow<TouchBeamOffer?>(null)
+    val incomingTouchOffer: StateFlow<TouchBeamOffer?> = _incomingTouchOffer.asStateFlow()
+
+    private var nsdManager: NsdManager? = null
+    private var nsdRegListener: NsdManager.RegistrationListener? = null
+    private var nsdDiscListener: NsdManager.DiscoveryListener? = null
+
+    fun setTouchOfferDecision(sessionId: String, accepted: Boolean) {
+        val cur = touchSessions[sessionId] ?: return
+        val next = cur.copy(status = if (accepted) "accepted" else "declined")
+        touchSessions[sessionId] = next
+        _incomingTouchOffer.value = if (accepted) next else null
+    }
+
+    fun clearIncomingTouchOffer() {
+        _incomingTouchOffer.value = null
+    }
+
+    fun createQuickSendLink(
+        context: Context,
+        uris: List<Uri>,
+        ttlSeconds: Long = 3600L,
+        pin: String = "",
+        isPrivate: Boolean = false,
+        maxDownloads: Int = 0
+    ): PhoneQuickSendItem {
         appContext = context.applicationContext
         val slug = UUID.randomUUID().toString().replace("-", "").take(7)
         val names = uris.map { LanBridgeClient.resolveDisplayName(context, it) }
         val total = uris.sumOf { maxOf(0L, LanBridgeClient.resolveFileSize(context, it)) }
         val exp = if (ttlSeconds > 0L) System.currentTimeMillis() + ttlSeconds * 1000L else 0L
-        val entry = PhoneQuickSendItem(slug, uris, names, total, exp)
+        val cleanPin = pin.trim().ifBlank {
+            if (isPrivate) (100000 + java.security.SecureRandom().nextInt(900000)).toString() else ""
+        }
+        val entry = PhoneQuickSendItem(
+            slug = slug,
+            uris = uris,
+            names = names,
+            totalBytes = total,
+            expiresAtMs = exp,
+            pin = cleanPin,
+            isPrivate = isPrivate || cleanPin.isNotBlank(),
+            maxDownloads = maxOf(0, maxDownloads),
+            downloads = 0
+        )
         quickSendLinks[slug] = entry
         return entry
     }
@@ -98,11 +167,20 @@ object PhoneFileServer {
         quickSendLinks.remove(slug)
     }
 
-    fun createPhoneDropzone(context: Context, title: String = "Instant Dropzone", ttlSeconds: Long = 3600L, pin: String = ""): PhoneDropzoneItem {
+    fun createPhoneDropzone(
+        context: Context,
+        title: String = "Instant Dropzone",
+        ttlSeconds: Long = 3600L,
+        pin: String = "",
+        isPrivate: Boolean = false
+    ): PhoneDropzoneItem {
         appContext = context.applicationContext
         val slug = UUID.randomUUID().toString().replace("-", "").take(7)
         val exp = if (ttlSeconds > 0L) System.currentTimeMillis() + ttlSeconds * 1000L else 0L
-        val dz = PhoneDropzoneItem(slug, title.ifBlank { "Instant Dropzone" }, pin.trim(), exp, 0)
+        val cleanPin = pin.trim().ifBlank {
+            if (isPrivate) (100000 + java.security.SecureRandom().nextInt(900000)).toString() else ""
+        }
+        val dz = PhoneDropzoneItem(slug, title.ifBlank { "Instant Dropzone" }, cleanPin, exp, 0)
         dropzones[slug] = dz
         return dz
     }
@@ -131,16 +209,120 @@ object PhoneFileServer {
         pool.execute { acceptLoop() }
         pool.execute { beaconLoop() }
         pool.execute { udpListenLoop() }
+        pool.execute { startNsdDiscovery() }
     }
 
     fun stop() {
         running.set(false)
         udpListening.set(false)
+        stopNsdDiscovery()
         releaseMulticastLock()
         try { serverSocket?.close() } catch (_: Exception) {}
         try { udpRecvSocket?.close() } catch (_: Exception) {}
         serverSocket = null
         udpRecvSocket = null
+    }
+
+    private fun startNsdDiscovery() {
+        val ctx = appContext ?: return
+        runCatching {
+            val mgr = ctx.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
+            nsdManager = mgr
+            val svcInfo = NsdServiceInfo().apply {
+                serviceName = "LEHA_${currentDeviceId().take(8)}"
+                serviceType = NSD_SERVICE_TYPE
+                port = PORT_HTTP
+            }
+            val regL = object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(info: NsdServiceInfo) {}
+                override fun onRegistrationFailed(info: NsdServiceInfo, code: Int) {}
+                override fun onServiceUnregistered(info: NsdServiceInfo) {}
+                override fun onUnregistrationFailed(info: NsdServiceInfo, code: Int) {}
+            }
+            nsdRegListener = regL
+            mgr.registerService(svcInfo, NsdManager.PROTOCOL_DNS_SD, regL)
+
+            val discL = object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(regType: String) {}
+                override fun onServiceFound(service: NsdServiceInfo) {
+                    if (!service.serviceType.contains("leha-airlink", ignoreCase = true)) return
+                    if (service.serviceName.contains(currentDeviceId().take(8), ignoreCase = true)) return
+                    @Suppress("DEPRECATION")
+                    runCatching {
+                        mgr.resolveService(service, object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(info: NsdServiceInfo, code: Int) {}
+                            override fun onServiceResolved(info: NsdServiceInfo) {
+                                @Suppress("DEPRECATION")
+                                val hostIp = info.host?.hostAddress ?: return
+                                if (hostIp == LanBridgeClient.getLocalWifiIp() || hostIp.startsWith("127.")) return
+                                val p = if (info.port > 0) info.port else PORT_HTTP
+                                pool.execute {
+                                    probePeerBlocking(hostIp, p)
+                                }
+                            }
+                        })
+                    }
+                }
+                override fun onServiceLost(service: NsdServiceInfo) {}
+                override fun onDiscoveryStopped(serviceType: String) {}
+                override fun onStartDiscoveryFailed(serviceType: String, code: Int) {
+                    runCatching { mgr.stopServiceDiscovery(this) }
+                }
+                override fun onStopDiscoveryFailed(serviceType: String, code: Int) {}
+            }
+            nsdDiscListener = discL
+            mgr.discoverServices(NSD_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discL)
+        }
+    }
+
+    private fun stopNsdDiscovery() {
+        val mgr = nsdManager ?: return
+        nsdRegListener?.let { runCatching { mgr.unregisterService(it) } }
+        nsdDiscListener?.let { runCatching { mgr.stopServiceDiscovery(it) } }
+        nsdRegListener = null
+        nsdDiscListener = null
+    }
+
+    private fun probePeerBlocking(ip: String, port: Int) {
+        val ctx = appContext ?: return
+        runCatching {
+            val payload = JSONObject().apply {
+                put("device_id", currentDeviceId())
+                put("name", deviceDisplayName())
+                put("device_type", currentDeviceType())
+                put("port", PORT_HTTP)
+                put("remote_screen_active", AndroidScreenCaster.isCasting())
+            }
+            val conn = (URL("http://$ip:$port/api/peer/hello").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 900
+                readTimeout = 1500
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode in 200..299) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val obj = JSONObject(body)
+                val pid = obj.optString("device_id", "")
+                if (pid.isNotBlank() && pid != currentDeviceId()) {
+                    registerDirectPeer(
+                        MeshDeviceItem(
+                            deviceId = pid,
+                            name = obj.optString("name", ip),
+                            deviceType = obj.optString("device_type", "phone"),
+                            ip = ip,
+                            agentPort = obj.optInt("port", port),
+                            mac = "",
+                            online = true,
+                            isSelf = false,
+                            remoteScreenActive = obj.optBoolean("remote_screen_active", false)
+                        )
+                    )
+                }
+            }
+            conn.disconnect()
+        }
     }
 
     fun getLiveDirectPeers(): List<MeshDeviceItem> {
@@ -158,6 +340,7 @@ object PhoneFileServer {
     fun registerDirectPeer(peer: MeshDeviceItem) {
         if (peer.deviceId.isBlank() || peer.deviceId == currentDeviceId()) return
         discoveredAndroidPeers[peer.deviceId] = peer.copy(online = true) to System.currentTimeMillis()
+        _peersFlow.value = getLiveDirectPeers()
         appContext?.let { LanBridgeClient.saveKnownAndroidPeer(it, peer) }
     }
 
@@ -254,7 +437,7 @@ object PhoneFileServer {
                     put("name", deviceDisplayName())
                     put("device_type", currentDeviceType())
                     put("port", PORT_HTTP)
-                    put("version", "1.4.0")
+                    put("version", "1.4.2")
                     put("agent_active", true)
                     put("storage_ready", hasAllFilesPermission())
                     put("remote_screen_active", AndroidScreenCaster.isCasting())
@@ -270,7 +453,7 @@ object PhoneFileServer {
                     registerWithPairedPcOverHttp()
                 }
                 tick += 1
-                Thread.sleep(2500)
+                Thread.sleep(1000)
             }
         } catch (_: Exception) {
         } finally {
@@ -416,7 +599,7 @@ object PhoneFileServer {
                             put("name", deviceDisplayName())
                             put("device_type", currentDeviceType())
                             put("port", PORT_HTTP)
-                            put("version", "1.4.0")
+                            put("version", "1.4.2")
                             put("writable", hasAllFilesPermission())
                             put("storage_ready", hasAllFilesPermission())
                             put("remote_screen_active", AndroidScreenCaster.isCasting())
@@ -541,30 +724,106 @@ object PhoneFileServer {
                         handleAndroidMjpegStream(out)
                     method == "POST" && path == "/api/remote/input" ->
                         handleAndroidRemoteInput(input, out, contentLength)
-                    method == "POST" && path == "/api/touch/beam" -> {
+                    method == "GET" && path == "/logo.png" -> handleServeLogo(out)
+                    method == "POST" && (path == "/api/touch/offer" || path == "/api/touch/beam") -> {
                         val body = try { JSONObject(String(readBodyBytes(input, contentLength), Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
-                        val pid = body.optString("device_id", "")
-                        if (pid.isNotBlank() && pid != currentDeviceId()) {
-                            val peer = MeshDeviceItem(
-                                deviceId = pid,
-                                name = body.optString("name", remoteIp),
-                                deviceType = body.optString("device_type", "phone"),
-                                ip = remoteIp,
-                                agentPort = body.optInt("port", PORT_HTTP),
-                                mac = "",
-                                online = true,
-                                isSelf = false,
-                                remoteScreenActive = false
-                            )
-                            registerDirectPeer(peer)
-                            _incomingTouchBeam.value = peer
+                        val sid = body.optString("session_id", UUID.randomUUID().toString().take(10))
+                        val pid = body.optString("sender_id", body.optString("device_id", ""))
+                        val sName = body.optString("sender_name", body.optString("name", remoteIp))
+                        val sPort = body.optInt("sender_port", body.optInt("port", PORT_HTTP))
+                        val namesArr = body.optJSONArray("file_names")
+                        val fNames = ArrayList<String>()
+                        if (namesArr != null) {
+                            for (i in 0 until namesArr.length()) {
+                                fNames.add(namesArr.optString(i, "File ${i + 1}"))
+                            }
                         }
-                        sendJson(out, 200, JSONObject().put("ok", true).put("name", deviceDisplayName()))
+                        val fCount = body.optInt("file_count", fNames.size)
+                        val totalBytes = body.optLong("total_bytes", 0L)
+                        if (pid.isNotBlank() && pid != currentDeviceId()) {
+                            registerDirectPeer(
+                                MeshDeviceItem(
+                                    deviceId = pid,
+                                    name = sName,
+                                    deviceType = body.optString("device_type", "phone"),
+                                    ip = remoteIp,
+                                    agentPort = sPort,
+                                    mac = "",
+                                    online = true,
+                                    isSelf = false,
+                                    remoteScreenActive = false
+                                )
+                            )
+                        }
+                        val offer = TouchBeamOffer(
+                            sessionId = sid,
+                            senderId = pid,
+                            senderName = sName,
+                            senderIp = remoteIp,
+                            senderPort = sPort,
+                            fileNames = fNames,
+                            fileCount = fCount,
+                            totalBytes = totalBytes,
+                            status = "pending"
+                        )
+                        touchSessions[sid] = offer
+                        _incomingTouchOffer.value = offer
+                        appContext?.let { ctx ->
+                            val summary = if (fCount > 0) "$fCount file(s) ready — Open LEHA AirLink to Accept" else "Tap to connect with $sName"
+                            OfflineOutboxManager.showTransferNotification(ctx, "Touch Beam from $sName", summary)
+                        }
+                        sendJson(out, 200, JSONObject().put("ok", true).put("session_id", sid).put("name", deviceDisplayName()))
                     }
-                    method == "GET" && path.startsWith("/s/") -> handleQuickSendGet(out, path)
+                    method == "GET" && path == "/api/touch/status" -> {
+                        val sid = params["session_id"] ?: ""
+                        val sess = touchSessions[sid]
+                        if (sess == null) {
+                            sendJson(out, 404, JSONObject().put("ok", false).put("status", "unknown"))
+                        } else {
+                            sendJson(
+                                out,
+                                200,
+                                JSONObject().apply {
+                                    put("ok", true)
+                                    put("session_id", sess.sessionId)
+                                    put("status", sess.status)
+                                    put("progress", sess.progress)
+                                    put("completed_count", sess.completedCount)
+                                    put("total_count", sess.fileCount)
+                                }
+                            )
+                        }
+                    }
+                    method == "POST" && path == "/api/touch/progress" -> {
+                        val body = try { JSONObject(String(readBodyBytes(input, contentLength), Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
+                        val sid = body.optString("session_id", "")
+                        val cur = touchSessions[sid]
+                        if (cur != null) {
+                            val done = body.optBoolean("done", false)
+                            val updated = cur.copy(
+                                status = if (done) "completed" else "transferring",
+                                progress = body.optInt("progress", cur.progress),
+                                completedCount = body.optInt("completed_count", cur.completedCount),
+                                currentFile = body.optString("current_file", cur.currentFile),
+                                speedMbps = body.optDouble("speed_mbps", cur.speedMbps)
+                            )
+                            touchSessions[sid] = updated
+                            _incomingTouchOffer.value = updated
+                        }
+                        sendJson(out, 200, JSONObject().put("ok", true))
+                    }
+                    method == "GET" && path.startsWith("/s/") -> handleQuickSendGet(out, path, params)
                     method == "GET" && path.startsWith("/r/") -> handleDropzoneGet(out, path)
                     (method == "POST" || method == "PUT") && path.startsWith("/r/") && path.endsWith("/upload") ->
-                        handleDropzoneUpload(input, out, path, headerFileName, headerDropzonePin, contentLength, remoteIp)
+                        handleDropzoneUpload(
+                            input = input,
+                            out = out,
+                            path = path,
+                            headerFileName = headerFileName.ifBlank { params["name"] ?: "" },
+                            headerPin = headerDropzonePin.ifBlank { params["pin"] ?: "" },
+                            contentLength = contentLength,
+                            remoteIp = remoteIp
+                        )
                     else -> sendJson(out, 404, JSONObject().put("ok", false).put("error", "Not found"))
                 }
             } catch (_: Exception) {
@@ -1010,11 +1269,27 @@ object PhoneFileServer {
         sendJson(out, if (ok) 200 else 400, JSONObject().put("ok", ok))
     }
 
+    private fun handleServeLogo(out: OutputStream) {
+        val ctx = appContext ?: return
+        runCatching {
+            val bytes = ctx.resources.openRawResource(R.raw.leha_brand_logo).use { it.readBytes() }
+            val header = "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: image/png\r\n" +
+                "Content-Length: ${bytes.size}\r\n" +
+                "Cache-Control: public, max-age=86400\r\n" +
+                "Connection: close\r\n\r\n"
+            out.write(header.toByteArray(Charsets.UTF_8))
+            out.write(bytes)
+            out.flush()
+        }
+    }
+
     private fun sendHtml(out: OutputStream, status: Int, htmlText: String) {
         val body = htmlText.toByteArray(Charsets.UTF_8)
         val header = "HTTP/1.1 $status OK\r\n" +
             "Content-Type: text/html; charset=utf-8\r\n" +
             "Content-Length: ${body.size}\r\n" +
+            "Cache-Control: no-store\r\n" +
             "Connection: close\r\n\r\n"
         out.write(header.toByteArray(Charsets.UTF_8))
         out.write(body)
@@ -1024,22 +1299,225 @@ object PhoneFileServer {
     private fun escapeHtml(raw: String): String =
         raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
-    private fun handleQuickSendGet(out: OutputStream, path: String) {
+    private fun fmtBytes(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format("%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return String.format("%.1f MB", mb)
+        return String.format("%.2f GB", mb / 1024.0)
+    }
+
+    private fun portalShell(pageTitle: String, badge: String, heading: String, subtitle: String, innerHtml: String): String {
+        return """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+<title>${escapeHtml(pageTitle)}</title>
+<link rel="icon" href="/logo.png"/>
+<style>
+  :root{
+    --bg:#060d18;
+    --card:rgba(13,24,42,.86);
+    --panel:rgba(7,15,29,.72);
+    --line:rgba(148,163,184,.16);
+    --line-hi:rgba(45,212,191,.42);
+    --ink:#f8fafc;
+    --muted:#94a3b8;
+    --teal:#14b8a6;
+    --sky:#38bdf8;
+    --ok:#10b981;
+    --err:#fb7185;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;min-height:100vh;padding:max(20px,4vh) 14px 36px;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;
+    color:var(--ink);
+    background:
+      radial-gradient(900px 480px at 50% -10%,rgba(20,184,166,.26),transparent 60%),
+      radial-gradient(700px 420px at 90% 10%,rgba(56,189,248,.18),transparent 55%),
+      linear-gradient(180deg,#081526 0%,var(--bg) 100%);
+  }
+  .wrap{width:100%;max-width:640px;margin:0 auto}
+  .card{
+    background:var(--card);border:1px solid var(--line);border-radius:26px;
+    padding:22px 20px;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+    box-shadow:0 28px 70px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  .brand{display:flex;align-items:center;gap:14px}
+  .logo{
+    width:52px;height:52px;border-radius:15px;object-fit:contain;padding:5px;
+    background:linear-gradient(145deg,rgba(20,184,166,.18),rgba(56,189,248,.1));
+    border:1px solid var(--line);flex-shrink:0;
+  }
+  .pill{
+    display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;
+    background:rgba(20,184,166,.14);border:1px solid rgba(45,212,191,.28);
+    font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#5eead4;
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:#2dd4bf;box-shadow:0 0 8px #2dd4bf}
+  h1{margin:6px 0 0;font-size:24px;line-height:1.18;letter-spacing:-.02em}
+  .sub{margin:12px 0 18px;font-size:13.5px;line-height:1.5;color:var(--muted)}
+  .hero-btn{
+    display:flex;align-items:center;justify-content:center;gap:8px;width:100%;
+    padding:13px 18px;border-radius:14px;border:none;text-decoration:none;cursor:pointer;
+    background:linear-gradient(135deg,#14b8a6,#0ea5e9);color:#041322;
+    font-weight:800;font-size:14.5px;margin-bottom:14px;
+    box-shadow:0 10px 26px rgba(14,165,233,.28);
+  }
+  .hero-btn:active{transform:scale(.99)}
+  .file-row{
+    display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:16px;
+    background:var(--panel);border:1px solid var(--line);margin-bottom:10px;
+  }
+  .thumb{
+    width:46px;height:46px;border-radius:11px;object-fit:cover;flex-shrink:0;
+    border:1px solid var(--line);background:#0a1628;
+  }
+  .badge-ico{
+    width:46px;height:46px;border-radius:11px;display:grid;place-items:center;flex-shrink:0;
+    font-size:11px;font-weight:800;letter-spacing:.04em;color:#e0f2fe;
+    background:linear-gradient(145deg,rgba(56,189,248,.22),rgba(20,184,166,.16));
+    border:1px solid rgba(56,189,248,.24);
+  }
+  .fmeta{flex:1;min-width:0}
+  .fname{font-size:13.8px;font-weight:650;word-break:break-word;line-height:1.3}
+  .fsize{font-size:12px;color:var(--muted);margin-top:3px}
+  .dl-btn{
+    padding:9px 14px;border-radius:11px;text-decoration:none;white-space:nowrap;flex-shrink:0;
+    background:rgba(45,212,191,.16);border:1px solid rgba(45,212,191,.36);
+    color:#99f6e4;font-weight:700;font-size:12.5px;
+  }
+  .dl-btn:hover{background:rgba(45,212,191,.26)}
+  .picker-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+  .pick-tile{
+    display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
+    padding:20px 12px;border-radius:18px;border:1.5px dashed rgba(56,189,248,.42);
+    background:linear-gradient(160deg,rgba(14,165,233,.11),rgba(20,184,166,.08));
+    cursor:pointer;transition:all .16s ease;user-select:none;
+  }
+  .pick-tile:hover,.pick-tile.over{border-color:#2dd4bf;background:rgba(20,184,166,.18);transform:translateY(-1px)}
+  .pick-ico{
+    width:42px;height:42px;border-radius:13px;display:grid;place-items:center;margin-bottom:9px;
+    background:linear-gradient(135deg,#14b8a6,#0ea5e9);color:#041322;font-size:18px;font-weight:900;
+  }
+  .pick-t{font-size:13.5px;font-weight:750;color:#f8fafc}
+  .pick-s{font-size:11.5px;color:var(--muted);margin-top:3px}
+  .folder-btn{
+    display:none;width:100%;padding:10px 14px;border-radius:12px;margin-bottom:12px;
+    border:1px solid var(--line);background:rgba(255,255,255,.04);color:#cbd5e1;
+    font-size:12.5px;font-weight:650;cursor:pointer;text-align:center;
+  }
+  .pin-in{
+    width:100%;padding:11px 14px;border-radius:12px;margin-bottom:12px;
+    border:1px solid var(--line);background:var(--panel);color:var(--ink);font-size:14px;
+  }
+  .summary-bar{
+    display:none;align-items:center;justify-content:space-between;gap:10px;
+    padding:10px 13px;border-radius:12px;margin-bottom:10px;
+    background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.3);font-size:12.5px;font-weight:650;color:#a7f3d0;
+  }
+  .q-list{display:grid;gap:8px}
+  .q-item{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+  .q-top{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;margin-bottom:6px}
+  .q-name{font-weight:600;word-break:break-word}
+  .q-stat{font-size:12px;font-weight:700;color:#38bdf8;white-space:nowrap}
+  .bar{height:6px;border-radius:999px;background:rgba(148,163,184,.18);overflow:hidden}
+  .fill{height:100%;width:0%;background:linear-gradient(90deg,#14b8a6,#38bdf8);transition:width .12s}
+  .retry-btn{
+    margin-top:6px;padding:5px 10px;border-radius:8px;border:1px solid rgba(251,113,133,.4);
+    background:rgba(251,113,133,.14);color:#fecdd3;font-size:11.5px;font-weight:700;cursor:pointer;
+  }
+  .foot{
+    margin-top:20px;padding-top:14px;border-top:1px solid var(--line);
+    display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:12px;color:#64748b;
+  }
+  .foot a{color:#94a3b8;text-decoration:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <main class="card">
+    <div class="brand">
+      <img class="logo" src="/logo.png" alt="LEHA AirLink"/>
+      <div>
+        <span class="pill"><span class="dot"></span>${escapeHtml(badge)}</span>
+        <h1>${escapeHtml(heading)}</h1>
+      </div>
+    </div>
+    <p class="sub">${escapeHtml(subtitle)}</p>
+    $innerHtml
+    <footer class="foot">
+      <span>LEHA AirLink v1.4.2 · by LEHA</span>
+      <span>Copyright © 2026 Le Ha</span>
+    </footer>
+  </main>
+</div>
+</body>
+</html>"""
+    }
+
+    private fun formatRemainingMs(expiresAtMs: Long): String {
+        if (expiresAtMs <= 0L) return "No expiration"
+        val remSec = (expiresAtMs - System.currentTimeMillis()) / 1000L
+        if (remSec <= 0L) return "Expired"
+        if (remSec < 3600L) return "${maxOf(1L, remSec / 60L)}m left"
+        if (remSec < 86400L) return "${remSec / 3600L}h ${(remSec % 3600L) / 60L}m left"
+        return "${remSec / 86400L}d ${(remSec % 86400L) / 3600L}h left"
+    }
+
+    private fun handleQuickSendGet(out: OutputStream, path: String, params: Map<String, String>) {
         val parts = path.split("/").filter { it.isNotBlank() }
         if (parts.size < 2) {
-            sendHtml(out, 404, "<h1>Link not found</h1>")
+            sendHtml(out, 404, portalShell("Not Found — LEHA AirLink", "Link Unavailable", "Link Not Found", "This link does not exist.", ""))
             return
         }
         val slug = parts[1]
         val entry = quickSendLinks[slug]
-        if (entry == null || (entry.expiresAtMs > 0L && System.currentTimeMillis() > entry.expiresAtMs)) {
-            sendHtml(out, 410, "<!doctype html><html><body style=\"background:#07111f;color:#f1f5f9;font-family:sans-serif;padding:32px;text-align:center\"><h2>LEHA AirLink</h2><p>This shared link has expired or been revoked.</p></body></html>")
+        val isBurned = entry != null && entry.maxDownloads > 0 && entry.downloads >= entry.maxDownloads
+        if (entry == null || isBurned || (entry.expiresAtMs > 0L && System.currentTimeMillis() > entry.expiresAtMs)) {
+            val msg = if (isBurned) "This one-time / limited link has reached its download limit." else "This shared link has expired or been revoked by the sender."
+            sendHtml(out, 410, portalShell("Link Unavailable — LEHA AirLink", "Closed", if (isBurned) "Limit Reached" else "Link Expired", msg, ""))
             return
         }
+        val ctx = appContext ?: return
+        val suppliedPin = (params["pin"] ?: "").trim()
+        val pinValid = entry.pin.isBlank() || suppliedPin == entry.pin
+        val pinQuery = if (entry.pin.isNotBlank()) "?pin=${URLEncoder.encode(entry.pin, "UTF-8")}" else ""
+
+        // Enforce Private Lock Screen before exposing ANY file, thumbnail, or filename!
+        if (!pinValid) {
+            if (parts.size >= 3) {
+                sendJson(out, 403, JSONObject().put("ok", false).put("error", "Private passcode required"))
+                return
+            }
+            val errHint = if (suppliedPin.isNotBlank()) """<div style="color:#fda4af;font-size:12.5px;margin-top:8px;font-weight:700">Incorrect passcode. Try again.</div>""" else ""
+            val quotaTxt = if (entry.maxDownloads > 0) " · ${maxOf(0, entry.maxDownloads - entry.downloads)}/${entry.maxDownloads} DL left" else ""
+            val lockHtml = """<form method="GET" action="/s/$slug">
+              <input class="pin-in" type="password" name="pin" placeholder="Enter private passcode / PIN" required/>
+              <button class="hero-btn" type="submit">Unlock Private Share</button>
+              $errHint
+            </form>"""
+            sendHtml(
+                out,
+                200,
+                portalShell(
+                    pageTitle = "Private Share — LEHA AirLink",
+                    badge = "🔒 Private · ${formatRemainingMs(entry.expiresAtMs)}$quotaTxt",
+                    heading = "Private Share Locked",
+                    subtitle = "Filenames and contents are hidden by the sender. Enter the passcode to unlock.",
+                    innerHtml = lockHtml
+                )
+            )
+            return
+        }
+
+        // Serve single file download: /s/<slug>/file/<i>
         if (parts.size >= 4 && parts[2] == "file") {
             val idx = parts[3].toIntOrNull() ?: -1
-            val ctx = appContext
-            if (ctx == null || idx !in entry.uris.indices) {
+            if (idx !in entry.uris.indices) {
                 sendJson(out, 404, JSONObject().put("ok", false).put("error", "File not found"))
                 return
             }
@@ -1054,6 +1532,7 @@ object PhoneFileServer {
                 .append("Content-Disposition: attachment; filename=\"$safeAscii\"; filename*=UTF-8''$encName\r\n")
             if (size >= 0L) hdr.append("Content-Length: $size\r\n")
             hdr.append("Connection: close\r\n\r\n")
+            synchronized(quickSendLinks) { quickSendLinks[slug]?.let { quickSendLinks[slug] = it.copy(downloads = it.downloads + 1) } }
             out.write(hdr.toString().toByteArray(Charsets.UTF_8))
             ctx.contentResolver.openInputStream(uri)?.use { rawIn ->
                 BufferedInputStream(rawIn, 262144).use { inp ->
@@ -1068,24 +1547,124 @@ object PhoneFileServer {
             return
         }
 
-        val rows = StringBuilder()
-        for (i in entry.uris.indices) {
-            val name = escapeHtml(entry.names.getOrElse(i) { "File ${i + 1}" })
-            rows.append("<div style=\"display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:rgba(2,10,24,.6);border:1px solid rgba(148,163,184,.2);margin-bottom:8px\">")
-            rows.append("<span style=\"font-weight:600;word-break:break-word\">$name</span>")
-            rows.append("<a href=\"/s/$slug/file/$i\" style=\"background:linear-gradient(135deg,#14b8a6,#0ea5e9);color:#041322;text-decoration:none;font-weight:700;padding:9px 16px;border-radius:10px;white-space:nowrap\">Download</a></div>")
+        // Serve fast JPEG thumbnail for shared images: /s/<slug>/thumb/<i>
+        if (parts.size >= 4 && parts[2] == "thumb") {
+            val idx = parts[3].toIntOrNull() ?: -1
+            if (idx !in entry.uris.indices) {
+                sendJson(out, 404, JSONObject().put("ok", false))
+                return
+            }
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                ctx.contentResolver.openInputStream(entry.uris[idx])?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (bounds.outWidth / sample > 240 || bounds.outHeight / sample > 240) sample *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = ctx.contentResolver.openInputStream(entry.uris[idx])?.use { BitmapFactory.decodeStream(it, null, opts) }
+                if (bmp != null) {
+                    val baos = ByteArrayOutputStream()
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 78, baos)
+                    bmp.recycle()
+                    val bytes = baos.toByteArray()
+                    val hdr = "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: ${bytes.size}\r\nCache-Control: public, max-age=3600\r\nConnection: close\r\n\r\n"
+                    out.write(hdr.toByteArray(Charsets.UTF_8))
+                    out.write(bytes)
+                    out.flush()
+                    return
+                }
+            }
+            sendJson(out, 404, JSONObject().put("ok", false))
+            return
         }
-        val htmlDoc = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>LEHA AirLink — Instant Download</title></head>
-<body style="margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;font-family:system-ui,sans-serif;background:radial-gradient(circle at 50% 0%,#0f3654,#07111f 70%);color:#f1f5f9">
-<main style="width:100%;max-width:620px;background:rgba(13,27,48,.94);border:1px solid rgba(148,163,184,.2);border-radius:20px;padding:24px">
-<div style="font-size:12px;color:#38bdf8;font-weight:700;letter-spacing:.06em;text-transform:uppercase">by LEHA · Direct Mobile Share</div>
-<h1 style="margin:4px 0 8px;font-size:26px">LEHA AirLink</h1>
-<p style="margin:0 0 18px;color:#94a3b8;font-size:14px">Shared directly from ${escapeHtml(deviceDisplayName())} — tap Download on any browser.</p>
-$rows
-<div style="margin-top:16px;font-size:12px;color:#64748b">Copyright © 2026 Le Ha · LEHA AirLink v1.4.0</div>
-</main></body></html>"""
+
+        // Stream all files as a single ZIP archive: /s/<slug>/download-all
+        if (parts.size >= 3 && parts[2] == "download-all") {
+            val tmpZip = File(ctx.cacheDir, "leha_bundle_${slug}_${System.currentTimeMillis()}.zip")
+            try {
+                ZipOutputStream(BufferedOutputStream(FileOutputStream(tmpZip), 262144)).use { zos ->
+                    zos.setLevel(0) // Zero-compression ultra-fast bundling
+                    val usedNames = HashSet<String>()
+                    for (i in entry.uris.indices) {
+                        val rawName = sanitizeName(entry.names.getOrElse(i) { "file_${i + 1}" })
+                        var unique = rawName
+                        var c = 2
+                        while (!usedNames.add(unique)) {
+                            val dot = rawName.lastIndexOf('.')
+                            unique = if (dot > 0) "${rawName.substring(0, dot)} ($c)${rawName.substring(dot)}" else "$rawName ($c)"
+                            c++
+                        }
+                        zos.putNextEntry(ZipEntry(unique))
+                        ctx.contentResolver.openInputStream(entry.uris[i])?.use { rawIn ->
+                            val buf = ByteArray(262144)
+                            var n: Int
+                            while (rawIn.read(buf).also { n = it } != -1) {
+                                zos.write(buf, 0, n)
+                            }
+                        }
+                        zos.closeEntry()
+                    }
+                }
+                val zipName = "LEHA_AirLink_${entry.uris.size}_files.zip"
+                val hdr = "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: application/zip\r\n" +
+                    "Content-Length: ${tmpZip.length()}\r\n" +
+                    "Content-Disposition: attachment; filename=\"$zipName\"\r\n" +
+                    "Connection: close\r\n\r\n"
+                synchronized(quickSendLinks) { quickSendLinks[slug]?.let { quickSendLinks[slug] = it.copy(downloads = it.downloads + 1) } }
+                out.write(hdr.toByteArray(Charsets.UTF_8))
+                BufferedInputStream(FileInputStream(tmpZip), 262144).use { inp ->
+                    val buf = ByteArray(262144)
+                    var n: Int
+                    while (inp.read(buf).also { n = it } != -1) {
+                        out.write(buf, 0, n)
+                    }
+                }
+                out.flush()
+            } finally {
+                runCatching { tmpZip.delete() }
+            }
+            return
+        }
+
+        val inner = StringBuilder()
+        if (entry.uris.size > 1) {
+            inner.append("""<a class="hero-btn" href="/s/$slug/download-all$pinQuery">Download All ${entry.uris.size} Files (${fmtBytes(entry.totalBytes)})</a>""")
+        }
+        for (i in entry.uris.indices) {
+            val rawName = entry.names.getOrElse(i) { "File ${i + 1}" }
+            val safeName = escapeHtml(rawName)
+            val ext = rawName.substringAfterLast('.', "").lowercase()
+            val fSize = maxOf(0L, LanBridgeClient.resolveFileSize(ctx, entry.uris[i]))
+            val visual = if (ext in IMAGE_EXTS) {
+                """<img class="thumb" src="/s/$slug/thumb/$i$pinQuery" alt=""/>"""
+            } else {
+                val badgeTxt = when (classify(rawName)) {
+                    "video" -> "VID"
+                    "audio" -> "AUD"
+                    "pdf" -> "PDF"
+                    "archive" -> "ZIP"
+                    else -> ext.uppercase().take(4).ifBlank { "FILE" }
+                }
+                """<div class="badge-ico">${escapeHtml(badgeTxt)}</div>"""
+            }
+            inner.append(
+                """<div class="file-row">
+                  $visual
+                  <div class="fmeta">
+                    <div class="fname">$safeName</div>
+                    <div class="fsize">${fmtBytes(fSize)} · ${escapeHtml(ext.uppercase().ifBlank { "FILE" })}</div>
+                  </div>
+                  <a class="dl-btn" href="/s/$slug/file/$i$pinQuery">Download</a>
+                </div>"""
+            )
+        }
+        val htmlDoc = portalShell(
+            pageTitle = "LEHA AirLink — Instant Download",
+            badge = "${if (entry.isPrivate) "🔓 Private · " else "Direct Share · "}${entry.uris.size} file(s) · ${formatRemainingMs(entry.expiresAtMs)}",
+            heading = "LEHA AirLink",
+            subtitle = "Shared from ${deviceDisplayName()} (${fmtBytes(entry.totalBytes)}) — full original quality, direct browser download.",
+            innerHtml = inner.toString()
+        )
         sendHtml(out, 200, htmlDoc)
     }
 
@@ -1094,37 +1673,165 @@ $rows
         val slug = parts.getOrNull(1) ?: ""
         val dz = dropzones[slug]
         if (dz == null || (dz.expiresAtMs > 0L && System.currentTimeMillis() > dz.expiresAtMs)) {
-            sendHtml(out, 410, "<!doctype html><html><body style=\"background:#07111f;color:#f1f5f9;font-family:sans-serif;padding:32px;text-align:center\"><h2>LEHA AirLink</h2><p>This Dropzone has expired or closed.</p></body></html>")
+            sendHtml(out, 410, portalShell("Dropzone Expired — LEHA AirLink", "Expired", "Dropzone Closed", "This upload dropzone has expired or been closed.", ""))
             return
         }
-        val pinField = if (dz.pin.isNotBlank()) "<input id=\"pin\" type=\"password\" placeholder=\"Enter PIN\" style=\"width:100%;padding:10px;border-radius:10px;border:1px solid rgba(148,163,184,.25);background:#07111f;color:#f1f5f9;margin-bottom:12px\"/>" else ""
-        val htmlDoc = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Send to ${escapeHtml(dz.title)} — LEHA AirLink</title></head>
-<body style="margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;font-family:system-ui,sans-serif;background:radial-gradient(circle at 50% 0%,#0f3654,#07111f 70%);color:#f1f5f9">
-<main style="width:100%;max-width:620px;background:rgba(13,27,48,.94);border:1px solid rgba(148,163,184,.2);border-radius:20px;padding:24px">
-<div style="font-size:12px;color:#38bdf8;font-weight:700;letter-spacing:.06em;text-transform:uppercase">by LEHA · Instant Dropzone</div>
-<h1 style="margin:4px 0 8px;font-size:26px">${escapeHtml(dz.title)}</h1>
-<p style="margin:0 0 16px;color:#94a3b8;font-size:14px">Upload files at full speed straight to ${escapeHtml(deviceDisplayName())} — no compression, no app install.</p>
-$pinField
-<label style="display:block;text-align:center;padding:32px 16px;border-radius:16px;border:2px dashed rgba(56,189,248,.45);background:rgba(2,10,24,.55);cursor:pointer">
-<input id="files" type="file" multiple style="display:none"/>
-<div style="font-size:16px;font-weight:700">Tap to choose files or photos</div>
-<div style="font-size:12.5px;color:#94a3b8;margin-top:6px">Direct full-speed transfer straight into Gallery &amp; Downloads</div>
-</label>
-<div id="q" style="margin-top:14px;display:grid;gap:8px"></div>
+        val pinField = if (dz.pin.isNotBlank()) {
+            """<input id="pin" class="pin-in" type="password" placeholder="Enter PIN required by recipient"/>"""
+        } else ""
+
+        val inner = """$pinField
+<div id="dropZoneWrap">
+  <div class="picker-grid">
+    <label class="pick-tile" id="tileMedia">
+      <input id="inpMedia" type="file" accept="image/*,video/*" multiple style="display:none"/>
+      <div class="pick-ico">🖼</div>
+      <div class="pick-t">Photos &amp; Videos</div>
+      <div class="pick-s">Original quality · Multi-select</div>
+    </label>
+    <label class="pick-tile" id="tileAny">
+      <input id="inpAny" type="file" multiple style="display:none"/>
+      <div class="pick-ico">📁</div>
+      <div class="pick-t">All Files &amp; Docs</div>
+      <div class="pick-s">PDF, ZIP, APK, Audio, Any type</div>
+    </label>
+  </div>
+  <label class="folder-btn" id="folderLabel">
+    <input id="inpFolder" type="file" webkitdirectory directory multiple style="display:none"/>
+    + Upload Entire Folder
+  </label>
+</div>
+<div class="summary-bar" id="sumBar">
+  <span id="sumTxt">Ready</span>
+  <span id="sumSpd"></span>
+</div>
+<div class="q-list" id="qList"></div>
 <script>
-const inp=document.getElementById("files"),q=document.getElementById("q");
-inp.onchange=async()=>{for(const f of Array.from(inp.files||[])){await new Promise(res=>{
-const row=document.createElement("div");row.style="padding:10px 12px;border-radius:10px;background:rgba(2,10,24,.65);border:1px solid rgba(148,163,184,.2);font-size:13px";
-row.textContent=f.name+" — 0%";q.prepend(row);
-const x=new XMLHttpRequest();const t0=performance.now();x.open("POST","/r/$slug/upload",true);
-x.setRequestHeader("X-File-Name",encodeURIComponent(f.name));
-const p=document.getElementById("pin");if(p&&p.value)x.setRequestHeader("X-Dropzone-Pin",p.value);
-x.upload.onprogress=e=>{if(e.lengthComputable){const pct=Math.round(e.loaded*100/e.total);const mb=((e.loaded/1048576)/Math.max(.05,(performance.now()-t0)/1000)).toFixed(1);row.textContent=f.name+" — "+pct+"% ("+mb+" MB/s)";}};
-x.onload=()=>{row.textContent=f.name+(x.status>=200&&x.status<300?" — Sent!":" — Failed ("+x.status+")");res();};
-x.onerror=()=>{row.textContent=f.name+" — Network error";res();};x.send(f);});}inp.value="";};
-</script></main></body></html>"""
+(function(){
+  const qList = document.getElementById("qList");
+  const sumBar = document.getElementById("sumBar");
+  const sumTxt = document.getElementById("sumTxt");
+  const sumSpd = document.getElementById("sumSpd");
+  const folderLabel = document.getElementById("folderLabel");
+  const inpFolder = document.getElementById("inpFolder");
+  if ("webkitdirectory" in inpFolder && !/Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    folderLabel.style.display = "block";
+  }
+
+  let totalQueued = 0, totalDone = 0, totalFailed = 0, activeCount = 0;
+  const pending = [];
+  const MAX_PARALLEL = 3;
+
+  function fmt(b){
+    const u=["B","KB","MB","GB"]; let v=b,i=0;
+    while(v>=1024&&i<u.length-1){v/=1024;i++;}
+    return (i?v.toFixed(1):v)+" "+u[i];
+  }
+  function updateSummary(lastMb){
+    sumBar.style.display = "flex";
+    sumTxt.textContent = "Sent " + totalDone + " / " + totalQueued + " file(s)" + (totalFailed ? " · " + totalFailed + " failed" : "");
+    if (lastMb) sumSpd.textContent = lastMb + " MB/s";
+  }
+  function enqueueFiles(fileList){
+    const arr = Array.from(fileList || []);
+    if (!arr.length) return;
+    for (const file of arr) {
+      totalQueued++;
+      const row = document.createElement("div");
+      row.className = "q-item";
+      row.innerHTML = '<div class="q-top"><span class="q-name"></span><span class="q-stat">Queued</span></div><div class="bar"><div class="fill"></div></div>';
+      row.querySelector(".q-name").textContent = file.name + " (" + fmt(file.size) + ")";
+      qList.prepend(row);
+      pending.push({ file, row });
+    }
+    updateSummary("");
+    pump();
+  }
+  function pump(){
+    while (activeCount < MAX_PARALLEL && pending.length > 0) {
+      const job = pending.shift();
+      activeCount++;
+      runUpload(job).finally(() => { activeCount--; pump(); });
+    }
+  }
+  function runUpload(job){
+    return new Promise((resolve) => {
+      const { file, row } = job;
+      const stat = row.querySelector(".q-stat");
+      const fill = row.querySelector(".fill");
+      const oldRetry = row.querySelector(".retry-btn");
+      if (oldRetry) oldRetry.remove();
+
+      const pinEl = document.getElementById("pin");
+      const pinVal = pinEl ? pinEl.value.trim() : "";
+      const url = "/r/$slug/upload?name=" + encodeURIComponent(file.name) + (pinVal ? "&pin=" + encodeURIComponent(pinVal) : "");
+      const xhr = new XMLHttpRequest();
+      const t0 = performance.now();
+      xhr.open("POST", url, true);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+      if (pinVal) xhr.setRequestHeader("X-Dropzone-Pin", pinVal);
+
+      xhr.upload.onprogress = (e) => {
+        if (!e.lengthComputable) return;
+        const pct = Math.min(100, Math.round((e.loaded * 100) / e.total));
+        const sec = Math.max(0.05, (performance.now() - t0) / 1000);
+        const mb = ((e.loaded / 1048576) / sec).toFixed(1);
+        fill.style.width = pct + "%";
+        stat.textContent = pct + "% · " + mb + " MB/s";
+        updateSummary(mb);
+      };
+      const onFail = (msg) => {
+        totalFailed++;
+        fill.style.background = "#fb7185";
+        stat.style.color = "#fda4af";
+        stat.textContent = msg;
+        const rb = document.createElement("button");
+        rb.className = "retry-btn";
+        rb.textContent = "Retry";
+        rb.onclick = () => { totalFailed = Math.max(0, totalFailed - 1); fill.style.width = "0%"; fill.style.background = ""; stat.style.color = ""; pending.push(job); pump(); };
+        row.appendChild(rb);
+        updateSummary("");
+        resolve();
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          totalDone++;
+          fill.style.width = "100%";
+          fill.style.background = "#10b981";
+          stat.style.color = "#6ee7b7";
+          stat.textContent = "Sent ✓";
+          updateSummary("");
+          resolve();
+        } else {
+          let m = "Failed (" + xhr.status + ")";
+          try { m = JSON.parse(xhr.responseText).error || m; } catch (_) {}
+          onFail(m);
+        }
+      };
+      xhr.onerror = () => onFail("Network error");
+      xhr.send(file);
+    });
+  }
+
+  ["inpMedia","inpAny","inpFolder"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", () => { enqueueFiles(el.files); el.value = ""; });
+  });
+  const dzWrap = document.getElementById("dropZoneWrap");
+  ["dragenter","dragover"].forEach((ev) => dzWrap.addEventListener(ev, (e) => { e.preventDefault(); document.getElementById("tileAny").classList.add("over"); }));
+  ["dragleave","drop"].forEach((ev) => dzWrap.addEventListener(ev, (e) => { e.preventDefault(); document.getElementById("tileAny").classList.remove("over"); }));
+  dzWrap.addEventListener("drop", (e) => { enqueueFiles(e.dataTransfer.files); });
+})();
+</script>"""
+
+        val htmlDoc = portalShell(
+            pageTitle = "Send to ${dz.title} — LEHA AirLink",
+            badge = "Instant Dropzone · Multi-File",
+            heading = dz.title,
+            subtitle = "Send unlimited photos, videos, PDFs, ZIPs, or any files straight to ${deviceDisplayName()} at full LAN speed — zero compression.",
+            innerHtml = inner.toString()
+        )
         sendHtml(out, 200, htmlDoc)
     }
 
@@ -1152,7 +1859,10 @@ x.onerror=()=>{row.textContent=f.name+" — Network error";res();};x.send(f);});
         val safeName = sanitizeName(headerFileName.ifBlank { "dropzone_${System.currentTimeMillis()}.bin" })
         try {
             val savedLabel = saveIncomingToMediaStore(ctx, safeName, input, contentLength)
-            dropzones[slug] = dz.copy(receivedCount = dz.receivedCount + 1)
+            synchronized(dropzones) {
+                val live = dropzones[slug]
+                if (live != null) dropzones[slug] = live.copy(receivedCount = live.receivedCount + 1)
+            }
             OfflineOutboxManager.showTransferNotification(ctx, "Dropzone: ${dz.title}", "Saved $savedLabel from $remoteIp")
             sendJson(out, 200, JSONObject().put("ok", true).put("saved_as", savedLabel))
         } catch (ex: Exception) {

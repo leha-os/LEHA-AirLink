@@ -474,7 +474,9 @@ class LocalAPIServer:
                         want_tunnel = self.headers.get("X-Start-Tunnel", "1") == "1"
                         clen = int(self.headers.get("Content-Length", "0") or "0")
                         pin = urllib.parse.unquote(self.headers.get("X-Share-Pin", ""))
-                        rec = api._mobile.quick_share.create_from_stream(raw_name, self.rfile, clen, ttl_seconds=ttl, custom_slug=slug, pin=pin)
+                        is_priv = self.headers.get("X-Private-Share", "0") == "1"
+                        max_dl = int(self.headers.get("X-Max-Downloads", "0") or "0")
+                        rec = api._mobile.quick_share.create_from_stream(raw_name, self.rfile, clen, ttl_seconds=ttl, custom_slug=slug, pin=pin, private=is_priv, max_downloads=max_dl)
                         tun = getattr(api, "_tunnel", None)
                         if want_tunnel and tun and not tun.get_state().get("active"):
                             if hasattr(tun, "start_tunnel"):
@@ -496,8 +498,10 @@ class LocalAPIServer:
                         ttl = int(body.get("ttl_seconds", 3600) or 0)
                         slug = str(body.get("custom_slug", "") or "")
                         pin = str(body.get("pin", "") or "")
+                        is_priv = bool(body.get("private", False))
+                        max_dl = int(body.get("max_downloads", 0) or 0)
                         want_tunnel = bool(body.get("start_tunnel", True))
-                        rec = api._mobile.quick_share.create_from_paths(paths, ttl_seconds=ttl, custom_slug=slug, pin=pin)
+                        rec = api._mobile.quick_share.create_from_paths(paths, ttl_seconds=ttl, custom_slug=slug, pin=pin, private=is_priv, max_downloads=max_dl)
                         tun = getattr(api, "_tunnel", None)
                         if want_tunnel and tun and not tun.get_state().get("active"):
                             tun.start_tunnel()
@@ -531,8 +535,9 @@ class LocalAPIServer:
                         pin = str(body.get("pin", "") or "")
                         max_files = int(body.get("max_files", 50) or 50)
                         want_tunnel = bool(body.get("start_tunnel", True))
+                        is_priv = bool(body.get("private", False))
                         dz = api._mobile.quick_share.create_dropzone(
-                            title=title, ttl_seconds=ttl, custom_slug=slug, pin=pin, max_files=max_files
+                            title=title, ttl_seconds=ttl, custom_slug=slug, pin=pin, private=is_priv, max_files=max_files
                         )
                         tun = getattr(api, "_tunnel", None)
                         if want_tunnel and tun and not tun.get_state().get("active"):
@@ -557,6 +562,16 @@ class LocalAPIServer:
                     body = self._read_json()
                     api._mobile.quick_share.delete_dropzone(str(body.get("id", "")))
                     self._send_json(200, {"ok": True, "dropzones": api._mobile.quick_share.list_dropzones()})
+                    return
+                if path == "/api/quick-share/extend":
+                    body = self._read_json()
+                    item = api._mobile.quick_share.extend_share(str(body.get("id", "")), int(body.get("extra_seconds", 86400) or 86400))
+                    self._send_json(200 if item else 404, {"ok": bool(item), "item": item})
+                    return
+                if path == "/api/dropzone/extend":
+                    body = self._read_json()
+                    dz = api._mobile.quick_share.extend_dropzone(str(body.get("id", "")), int(body.get("extra_seconds", 86400) or 86400))
+                    self._send_json(200 if dz else 404, {"ok": bool(dz), "dropzone": dz})
                     return
                 if path == "/api/dropzone/open-folder":
                     body = self._read_json()

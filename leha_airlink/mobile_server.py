@@ -87,7 +87,11 @@ class MobileBridgeServer:
         self._extend = extend_display
         self._flow = flow_chat
         self._lock = threading.RLock()
-        self._token = self._new_token()
+        saved_tok = str(self._config.get("mobile_bridge_token") or "").strip()
+        if not saved_tok:
+            saved_tok = self._new_token()
+            self._config.update({"mobile_bridge_token": saved_tok})
+        self._token = saved_tok
         self._staged: Dict[str, Dict] = {}
         self._phones: Dict[str, Dict] = {}
         self._httpd: Optional[ThreadingHTTPServer] = None
@@ -111,7 +115,7 @@ class MobileBridgeServer:
         return secrets.token_urlsafe(6).replace("-", "").replace("_", "")[:8].lower()
 
     def _apk_file(self) -> Optional[Path]:
-        for name in ("LEHA_AirLink.apk", "LEHA_AirLink_v1.4.0.apk"):
+        for name in ("LEHA_AirLink.apk", "LEHA_AirLink_v1.4.2.apk"):
             candidate = self._assets_dir / name
             if candidate.is_file():
                 return candidate
@@ -198,7 +202,8 @@ class MobileBridgeServer:
                         host_hdr = self.headers.get("Host") or ""
                         proto_hdr = self.headers.get("X-Forwarded-Proto") or ("https" if "trycloudflare" in host_hdr else "http")
                         base_u = f"{proto_hdr}://{host_hdr}" if host_hdr else ""
-                        code, body = bridge.quick_share.render_page(sid, base_u)
+                        pin = (qs.get("pin") or [self.headers.get("X-Share-Pin") or ""])[0]
+                        code, body = bridge.quick_share.render_page(sid, base_u, supplied_pin=pin)
                         self.send_response(code)
                         self.send_header("Content-Type", "text/html; charset=utf-8")
                         self.send_header("Content-Length", str(len(body)))
@@ -1168,6 +1173,7 @@ class MobileBridgeServer:
     def rotate_token(self) -> Dict:
         with self._lock:
             self._token = self._new_token()
+            self._config.update({"mobile_bridge_token": self._token})
         info = self.get_bridge_info()
         self._bus.publish("mobile_info_updated", info)
         return info

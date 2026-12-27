@@ -162,8 +162,17 @@ class QuickShareManager:
         ttl_seconds: int = 0,
         custom_slug: str = "",
         pin: str = "",
+        private: bool = False,
+        max_downloads: int = 0,
     ) -> Dict:
-        return self.create_from_paths([file_path], ttl_seconds=ttl_seconds, custom_slug=custom_slug, pin=pin)
+        return self.create_from_paths(
+            [file_path],
+            ttl_seconds=ttl_seconds,
+            custom_slug=custom_slug,
+            pin=pin,
+            private=private,
+            max_downloads=max_downloads,
+        )
 
     def create_from_paths(
         self,
@@ -171,10 +180,16 @@ class QuickShareManager:
         ttl_seconds: int = 0,
         custom_slug: str = "",
         pin: str = "",
+        private: bool = False,
+        max_downloads: int = 0,
     ) -> Dict:
-        """Create a zero-copy instant Send Link for one file, multiple files, or directories."""
+        """Create a zero-copy instant Send Link (public or private PIN-locked, timed, optional burn-after-read)."""
         valid, total_size, file_count, label = _collect_paths_stats(paths)
         is_bundle = len(valid) > 1 or Path(valid[0]).is_dir()
+        clean_pin = (pin or "").strip()[:24]
+        if private and not clean_pin:
+            clean_pin = f"{secrets.randbelow(900000) + 100000}"
+        is_private = bool(private or clean_pin)
         with self._lock:
             slug = self._make_slug(self._items, custom_slug)
             now = time.time()
@@ -187,7 +202,9 @@ class QuickShareManager:
                 "file_count": file_count,
                 "filename": label,
                 "size": total_size,
-                "pin": (pin or "").strip()[:16],
+                "pin": clean_pin,
+                "private": is_private,
+                "max_downloads": max(0, int(max_downloads or 0)),
                 "created_at": now,
                 "expires_at": expires_at,
                 "downloads": 0,
@@ -205,8 +222,14 @@ class QuickShareManager:
         ttl_seconds: int = 0,
         custom_slug: str = "",
         pin: str = "",
+        private: bool = False,
+        max_downloads: int = 0,
     ) -> Dict:
         safe_name = sanitize_filename(filename or "shared-file.bin")
+        clean_pin = (pin or "").strip()[:24]
+        if private and not clean_pin:
+            clean_pin = f"{secrets.randbelow(900000) + 100000}"
+        is_private = bool(private or clean_pin)
         with self._lock:
             slug = self._make_slug(self._items, custom_slug)
             dest = self._store_dir / f"{slug}_{safe_name}"
@@ -231,13 +254,25 @@ class QuickShareManager:
                 "file_count": 1,
                 "filename": safe_name,
                 "size": written,
-                "pin": (pin or "").strip()[:16],
+                "pin": clean_pin,
+                "private": is_private,
+                "max_downloads": max(0, int(max_downloads or 0)),
                 "created_at": now,
                 "expires_at": expires_at,
                 "downloads": 0,
                 "managed_copy": True,
             }
             self._items[slug] = rec
+            self._save_shares()
+            return self._public_record(rec)
+
+    def extend_share(self, share_id: str, extra_seconds: int = 86400) -> Optional[Dict]:
+        with self._lock:
+            rec = self._items.get(share_id)
+            if not rec:
+                return None
+            base = max(time.time(), float(rec.get("expires_at") or time.time()))
+            rec["expires_at"] = base + max(60, int(extra_seconds))
             self._save_shares()
             return self._public_record(rec)
 
@@ -255,7 +290,10 @@ class QuickShareManager:
     def _public_record(self, rec: Dict) -> Dict:
         now = time.time()
         exp = rec.get("expires_at")
-        expired = bool(exp and now > float(exp))
+        max_dl = int(rec.get("max_downloads", 0) or 0)
+        dls = int(rec.get("downloads", 0) or 0)
+        burned = bool(max_dl > 0 and dls >= max_dl)
+        expired = bool((exp and now > float(exp)) or burned)
         return {
             "id": rec["id"],
             "filename": rec["filename"],
@@ -263,12 +301,16 @@ class QuickShareManager:
             "file_count": int(rec.get("file_count", 1)),
             "size": int(rec.get("size", 0)),
             "size_text": _format_bytes(int(rec.get("size", 0))),
+            "private": bool(rec.get("private") or rec.get("pin")),
             "pin_protected": bool(rec.get("pin")),
+            "pin_code": rec.get("pin", ""),
+            "max_downloads": max_dl,
+            "burned": burned,
             "created_at": rec.get("created_at"),
             "expires_at": exp,
-            "expiry_text": _format_expiry(exp),
+            "expiry_text": "Download limit reached" if burned else _format_expiry(exp),
             "expired": expired,
-            "downloads": int(rec.get("downloads", 0)),
+            "downloads": dls,
         }
 
     def list_shares(self) -> List[Dict]:
@@ -285,6 +327,9 @@ class QuickShareManager:
             exp = rec.get("expires_at")
             if exp and time.time() > float(exp):
                 return 410, dict(rec)
+            max_dl = int(rec.get("max_downloads", 0) or 0)
+            if max_dl > 0 and int(rec.get("downloads", 0)) >= max_dl:
+                return 410, dict(rec)
             paths = rec.get("paths") or ([rec["path"]] if rec.get("path") else [])
             if not any(Path(p).exists() for p in paths):
                 return 404, None
@@ -296,15 +341,21 @@ class QuickShareManager:
                 self._items[share_id]["downloads"] = int(self._items[share_id].get("downloads", 0)) + 1
                 self._save_shares()
 
-    def render_page(self, share_id: str, base_url: str) -> Tuple[int, bytes]:
+    def render_page(self, share_id: str, base_url: str, supplied_pin: str = "") -> Tuple[int, bytes]:
         status, rec = self.resolve(share_id)
         safe_base = (base_url or "").rstrip("/")
         og_img = f"{safe_base}/logo.png" if safe_base else "/logo.png"
         if status != 200 or not rec:
             is_exp = status == 410
+            max_dl = int((rec or {}).get("max_downloads", 0) or 0)
+            burned = bool(rec and max_dl > 0 and int(rec.get("downloads", 0)) >= max_dl)
             title = "Link Expired — LEHA AirLink" if is_exp else "File Unavailable — LEHA AirLink"
-            head = "Link Expired" if is_exp else "File Unavailable"
-            msg = "This shared link has expired." if is_exp else "This file no longer exists or has been revoked."
+            head = "Download Limit Reached" if burned else ("Link Expired" if is_exp else "File Unavailable")
+            msg = (
+                "This one-time / limited-download link has reached its quota and is now closed."
+                if burned
+                else ("This shared link has expired." if is_exp else "This file no longer exists or has been revoked.")
+            )
             og_desc = msg
             box = f"""<section class="file-box">
       <div class="file-meta">
@@ -312,36 +363,61 @@ class QuickShareManager:
         <div class="file-info">{html.escape(msg)}</div>
       </div>
     </section>"""
+            subtitle = "Direct High-Speed File Transfer"
         else:
-            fname = html.escape(rec["filename"])
-            fsize = html.escape(_format_bytes(int(rec.get("size", 0))))
-            fcount = int(rec.get("file_count", 1))
-            count_note = f"{fcount} files · " if fcount > 1 else ""
+            expected_pin = (rec.get("pin") or "").strip()
+            is_private = bool(rec.get("private") or expected_pin)
+            pin_ok = (not expected_pin) or ((supplied_pin or "").strip() == expected_pin)
             exp_txt = html.escape(_format_expiry(rec.get("expires_at")))
-            dl_href = f"/s/{urllib.parse.quote(share_id)}/download"
-            title = f"{rec['filename']} — LEHA AirLink"
-            og_desc = f"Direct download via LEHA AirLink ({fsize}) · by LEHA"
-            pin_ui = ""
-            if rec.get("pin"):
-                pin_ui = f"""<form class="pin-row" method="GET" action="{dl_href}">
-        <input class="pin-input" type="password" name="pin" placeholder="Enter PIN to download" required />
-        <button class="download-btn" type="submit">Download</button>
-      </form>"""
-            else:
-                pin_ui = f'<a class="download-btn" href="{dl_href}">Download Now</a>'
-            box = f"""<section class="file-box">
+            max_dl = int(rec.get("max_downloads", 0) or 0)
+            dls = int(rec.get("downloads", 0) or 0)
+            quota_note = f" · {max(0, max_dl - dls)}/{max_dl} downloads left" if max_dl > 0 else ""
+
+            if is_private and not pin_ok:
+                # PRIVATE VAULT LOCK SCREEN: Do NOT leak filename or file size until valid passcode is entered!
+                title = "Private Share — LEHA AirLink"
+                og_desc = "Protected private transfer powered by LEHA AirLink · Enter passcode to unlock."
+                subtitle = "Private Passcode-Protected Share"
+                bad_pin_msg = (
+                    '<div style="color:#fda4af;font-size:12.5px;margin-top:8px;font-weight:600">Incorrect passcode. Please try again.</div>'
+                    if supplied_pin
+                    else ""
+                )
+                unlock_action = f"/s/{urllib.parse.quote(share_id)}"
+                box = f"""<section class="file-box" style="flex-direction:column;align-items:stretch">
       <div class="file-meta">
-        <div class="file-name">{fname}</div>
-        <div class="file-info">{count_note}{fsize} · {exp_txt}</div>
+        <div class="file-name">🔒 Private File Protected</div>
+        <div class="file-info">Filename and content are hidden · {exp_txt}{quota_note}</div>
       </div>
-      {pin_ui}
+      <form class="pin-row" method="GET" action="{unlock_action}" style="width:100%">
+        <input class="pin-input" type="password" name="pin" placeholder="Enter private passcode / PIN" required style="flex:1;min-width:180px" />
+        <button class="download-btn" type="submit">Unlock</button>
+      </form>
+      {bad_pin_msg}
+    </section>"""
+            else:
+                fname = html.escape(rec["filename"])
+                fsize = html.escape(_format_bytes(int(rec.get("size", 0))))
+                fcount = int(rec.get("file_count", 1))
+                count_note = f"{fcount} files · " if fcount > 1 else ""
+                pin_qs = f"?pin={urllib.parse.quote(expected_pin)}" if expected_pin else ""
+                dl_href = f"/s/{urllib.parse.quote(share_id)}/download{pin_qs}"
+                title = f"{rec['filename']} — LEHA AirLink"
+                og_desc = f"Direct download via LEHA AirLink ({fsize}) · by LEHA"
+                subtitle = "Private Transfer Unlocked" if is_private else "Direct High-Speed File Transfer"
+                box = f"""<section class="file-box">
+      <div class="file-meta">
+        <div class="file-name">{'🔓 ' if is_private else ''}{fname}</div>
+        <div class="file-info">{count_note}{fsize} · {exp_txt}{quota_note}</div>
+      </div>
+      <a class="download-btn" href="{dl_href}">Download Now</a>
     </section>"""
 
         page = self._wrap_portal_html(
             title=title,
             og_desc=og_desc,
             og_img=og_img,
-            subtitle="Direct High-Speed File Transfer",
+            subtitle=subtitle,
             desc="Download directly in your browser on Windows, macOS, Android, or iOS — no app required.",
             body_html=box,
         )
@@ -473,9 +549,13 @@ class QuickShareManager:
         ttl_seconds: int = 3600,
         custom_slug: str = "",
         pin: str = "",
-        max_files: int = 50,
+        private: bool = False,
+        max_files: int = 200,
     ) -> Dict:
-        """Create an instant browser upload dropzone so anyone can push large files directly to this device."""
+        """Create an instant browser upload dropzone (public or private PIN-protected, timed by minutes/hours/days)."""
+        clean_pin = (pin or "").strip()[:24]
+        if private and not clean_pin:
+            clean_pin = f"{secrets.randbelow(900000) + 100000}"
         with self._lock:
             slug = self._make_slug(self._dropzones, custom_slug)
             now = time.time()
@@ -487,8 +567,9 @@ class QuickShareManager:
                 "id": slug,
                 "title": (title or "Instant Dropzone").strip()[:80],
                 "dest_dir": str(target_dir.resolve()),
-                "pin": (pin or "").strip()[:16],
-                "max_files": max(1, min(500, int(max_files or 50))),
+                "pin": clean_pin,
+                "private": bool(private or clean_pin),
+                "max_files": max(1, min(2000, int(max_files or 200))),
                 "created_at": now,
                 "expires_at": expires_at,
                 "received_count": 0,
@@ -496,6 +577,16 @@ class QuickShareManager:
                 "received_files": [],
             }
             self._dropzones[slug] = rec
+            self._save_dropzones()
+            return self._public_dropzone(rec)
+
+    def extend_dropzone(self, slug: str, extra_seconds: int = 86400) -> Optional[Dict]:
+        with self._lock:
+            rec = self._dropzones.get(slug)
+            if not rec:
+                return None
+            base = max(time.time(), float(rec.get("expires_at") or time.time()))
+            rec["expires_at"] = base + max(60, int(extra_seconds))
             self._save_dropzones()
             return self._public_dropzone(rec)
 
@@ -513,7 +604,9 @@ class QuickShareManager:
             "id": rec["id"],
             "title": rec.get("title", "Instant Dropzone"),
             "dest_dir": rec.get("dest_dir", ""),
+            "private": bool(rec.get("private") or rec.get("pin")),
             "pin_protected": bool(rec.get("pin")),
+            "pin_code": rec.get("pin", ""),
             "max_files": int(rec.get("max_files", 50)),
             "received_count": int(rec.get("received_count", 0)),
             "received_bytes": int(rec.get("received_bytes", 0)),
@@ -567,7 +660,7 @@ class QuickShareManager:
 
         dz_title = html.escape(rec["title"])
         exp_txt = html.escape(_format_expiry(rec.get("expires_at")))
-        max_f = int(rec.get("max_files", 50))
+        max_f = int(rec.get("max_files", 200))
         recv_c = int(rec.get("received_count", 0))
         pin_field = (
             '<input id="dzPin" class="pin-input" type="password" placeholder="Enter PIN required by recipient" style="width:100%;margin-bottom:12px" />'
@@ -575,26 +668,53 @@ class QuickShareManager:
             else ""
         )
         upload_url = f"/r/{urllib.parse.quote(slug)}/upload"
-        body_html = f"""<section class="dz-wrap">
+        body_html = f"""<section class="dz-wrap" id="dropArea">
       <div class="dz-meta">
         <span class="dz-title">{dz_title}</span>
         <span class="dz-badge">{exp_txt} · {recv_c}/{max_f} files</span>
       </div>
       {pin_field}
-      <label class="drop-area" id="dropArea">
-        <input type="file" id="dzFiles" multiple style="display:none" />
-        <div class="drop-icon">↑</div>
-        <div class="drop-heading">Tap to select files or drag &amp; drop here</div>
-        <div class="drop-sub">No file size limit · Direct high-speed transfer straight to recipient</div>
+      <div class="picker-grid">
+        <label class="pick-tile" id="tileMedia">
+          <input type="file" id="dzMedia" accept="image/*,video/*" multiple style="display:none" />
+          <div class="pick-ico">🖼</div>
+          <div class="pick-t">Photos &amp; Videos</div>
+          <div class="pick-s">Original quality · Multi-select</div>
+        </label>
+        <label class="pick-tile" id="tileAny">
+          <input type="file" id="dzFiles" multiple style="display:none" />
+          <div class="pick-ico">📁</div>
+          <div class="pick-t">All Files &amp; Docs</div>
+          <div class="pick-s">PDF, ZIP, APK, Audio, Any type</div>
+        </label>
+      </div>
+      <label class="folder-btn" id="dzFolderLbl">
+        <input type="file" id="dzFolder" webkitdirectory directory multiple style="display:none" />
+        + Upload Entire Folder
       </label>
+      <div class="summary-bar" id="dzSummary">
+        <span id="dzSumTxt">Ready</span>
+        <span id="dzSumSpd"></span>
+      </div>
       <div class="dz-queue" id="dzQueue"></div>
     </section>
     <script>
       (function () {{
         const area = document.getElementById("dropArea");
-        const input = document.getElementById("dzFiles");
         const queue = document.getElementById("dzQueue");
+        const sumBar = document.getElementById("dzSummary");
+        const sumTxt = document.getElementById("dzSumTxt");
+        const sumSpd = document.getElementById("dzSumSpd");
+        const folderLbl = document.getElementById("dzFolderLbl");
+        const inpFolder = document.getElementById("dzFolder");
+        if ("webkitdirectory" in inpFolder && !/Android|iPhone|iPad/i.test(navigator.userAgent)) {{
+          folderLbl.style.display = "block";
+        }}
+
         const uploadEndpoint = "{upload_url}";
+        const pending = [];
+        const MAX_PARALLEL = 3;
+        let totalQueued = 0, totalDone = 0, totalFailed = 0, activeCount = 0;
 
         function fmtBytes(n) {{
           const u = ["B", "KB", "MB", "GB"];
@@ -603,64 +723,111 @@ class QuickShareManager:
           return (i ? v.toFixed(1) : v) + " " + u[i];
         }}
 
-        function uploadFile(file) {{
-          return new Promise((resolve) => {{
+        function updateSummary(lastMb) {{
+          sumBar.style.display = "flex";
+          sumTxt.textContent = "Sent " + totalDone + " / " + totalQueued + " file(s)" + (totalFailed ? " · " + totalFailed + " failed" : "");
+          if (lastMb) sumSpd.textContent = lastMb + " MB/s";
+        }}
+
+        function enqueue(fileList) {{
+          const arr = Array.from(fileList || []);
+          if (!arr.length) return;
+          for (const file of arr) {{
+            totalQueued++;
             const row = document.createElement("div");
             row.className = "dz-row";
-            row.innerHTML = `<div class="dz-row-top"><span class="dz-fname"></span><span class="dz-stat">0%</span></div>
+            row.innerHTML = `<div class="dz-row-top"><span class="dz-fname"></span><span class="dz-stat">Queued</span></div>
               <div class="dz-bar"><div class="dz-fill"></div></div>`;
             row.querySelector(".dz-fname").textContent = file.name + " (" + fmtBytes(file.size) + ")";
+            queue.prepend(row);
+            pending.push({{ file, row }});
+          }}
+          updateSummary("");
+          pump();
+        }}
+
+        function pump() {{
+          while (activeCount < MAX_PARALLEL && pending.length > 0) {{
+            const job = pending.shift();
+            activeCount++;
+            uploadFile(job).finally(() => {{ activeCount--; pump(); }});
+          }}
+        }}
+
+        function uploadFile(job) {{
+          return new Promise((resolve) => {{
+            const {{ file, row }} = job;
             const stat = row.querySelector(".dz-stat");
             const fill = row.querySelector(".dz-fill");
-            queue.prepend(row);
+            const oldRetry = row.querySelector(".retry-btn");
+            if (oldRetry) oldRetry.remove();
 
+            const pinEl = document.getElementById("dzPin");
+            const pinVal = pinEl ? pinEl.value.trim() : "";
+            const url = uploadEndpoint + "?name=" + encodeURIComponent(file.name) + (pinVal ? "&pin=" + encodeURIComponent(pinVal) : "");
             const xhr = new XMLHttpRequest();
             const started = performance.now();
-            xhr.open("POST", uploadEndpoint, true);
+            xhr.open("POST", url, true);
+            xhr.setRequestHeader("Content-Type", "application/octet-stream");
             xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
-            const pinEl = document.getElementById("dzPin");
-            if (pinEl && pinEl.value) xhr.setRequestHeader("X-Dropzone-Pin", pinEl.value);
+            if (pinVal) xhr.setRequestHeader("X-Dropzone-Pin", pinVal);
 
             xhr.upload.onprogress = function (e) {{
               if (!e.lengthComputable) return;
               const pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
               const sec = Math.max(0.05, (performance.now() - started) / 1000);
-              const mbps = (e.loaded / (1024 * 1024)) / sec;
+              const mbps = ((e.loaded / (1024 * 1024)) / sec).toFixed(1);
               fill.style.width = pct + "%";
-              stat.textContent = pct + "% · " + mbps.toFixed(1) + " MB/s";
+              stat.textContent = pct + "% · " + mbps + " MB/s";
+              updateSummary(mbps);
+            }};
+            const onFail = function (msg) {{
+              totalFailed++;
+              fill.style.background = "#fb7185";
+              stat.style.color = "#fda4af";
+              stat.textContent = msg;
+              const rb = document.createElement("button");
+              rb.className = "retry-btn";
+              rb.textContent = "Retry";
+              rb.onclick = function () {{
+                totalFailed = Math.max(0, totalFailed - 1);
+                fill.style.width = "0%";
+                fill.style.background = "";
+                stat.style.color = "";
+                pending.push(job);
+                pump();
+              }};
+              row.appendChild(rb);
+              updateSummary("");
+              resolve();
             }};
             xhr.onload = function () {{
               if (xhr.status >= 200 && xhr.status < 300) {{
+                totalDone++;
                 fill.style.width = "100%";
                 fill.style.background = "#10b981";
-                stat.textContent = "Sent";
+                stat.style.color = "#6ee7b7";
+                stat.textContent = "Sent ✓";
+                updateSummary("");
+                resolve();
               }} else {{
-                fill.style.background = "#ef4444";
                 let msg = "Failed (" + xhr.status + ")";
                 try {{ msg = JSON.parse(xhr.responseText).error || msg; }} catch (_) {{}}
-                stat.textContent = msg;
+                onFail(msg);
               }}
-              resolve();
             }};
-            xhr.onerror = function () {{
-              fill.style.background = "#ef4444";
-              stat.textContent = "Network error";
-              resolve();
-            }};
+            xhr.onerror = function () {{ onFail("Network error"); }};
             xhr.send(file);
           }});
         }}
 
-        async function handleFiles(fileList) {{
-          for (const f of Array.from(fileList || [])) {{
-            await uploadFile(f);
-          }}
-        }}
-
-        input.addEventListener("change", () => {{ handleFiles(input.files); input.value = ""; }});
-        ["dragenter", "dragover"].forEach((ev) => area.addEventListener(ev, (e) => {{ e.preventDefault(); area.classList.add("over"); }}));
-        ["dragleave", "drop"].forEach((ev) => area.addEventListener(ev, (e) => {{ e.preventDefault(); area.classList.remove("over"); }}));
-        area.addEventListener("drop", (e) => {{ handleFiles(e.dataTransfer.files); }});
+        ["dzMedia", "dzFiles", "dzFolder"].forEach((id) => {{
+          const el = document.getElementById(id);
+          if (el) el.addEventListener("change", () => {{ enqueue(el.files); el.value = ""; }});
+        }});
+        ["dragenter", "dragover"].forEach((ev) => area.addEventListener(ev, (e) => {{ e.preventDefault(); document.getElementById("tileAny").classList.add("over"); }}));
+        ["dragleave", "drop"].forEach((ev) => area.addEventListener(ev, (e) => {{ e.preventDefault(); document.getElementById("tileAny").classList.remove("over"); }}));
+        area.addEventListener("drop", (e) => {{ enqueue(e.dataTransfer.files); }});
       }})();
     </script>"""
         page = self._wrap_portal_html(
@@ -668,7 +835,7 @@ class QuickShareManager:
             og_desc=f"Upload files directly at full speed to {rec['title']} via LEHA AirLink.",
             og_img=og_img,
             subtitle="Instant High-Speed Receive Dropzone",
-            desc="Upload photos, videos, or archives directly from any phone or PC browser without compression.",
+            desc="Upload unlimited photos, videos, PDFs, ZIPs, or any files directly from any phone or PC browser without compression.",
             body_html=body_html,
         )
         return 200, page.encode("utf-8")
@@ -679,15 +846,18 @@ class QuickShareManager:
         if status != 200 or not rec:
             return status, {"ok": False, "error": "Dropzone expired or unavailable."}
 
+        parsed_req = urllib.parse.urlparse(getattr(handler, "path", "") or "")
+        q_params = urllib.parse.parse_qs(parsed_req.query)
         expected_pin = rec.get("pin") or ""
-        supplied_pin = (handler.headers.get("X-Dropzone-Pin") or "").strip()
+        supplied_pin = (handler.headers.get("X-Dropzone-Pin") or (q_params.get("pin") or [""])[0] or "").strip()
         if expected_pin and supplied_pin != expected_pin:
             return 403, {"ok": False, "error": "Invalid PIN."}
 
-        if int(rec.get("received_count", 0)) >= int(rec.get("max_files", 50)):
+        if int(rec.get("received_count", 0)) >= int(rec.get("max_files", 200)):
             return 429, {"ok": False, "error": "Dropzone file limit reached."}
 
-        raw_name = urllib.parse.unquote(handler.headers.get("X-File-Name", "upload.bin"))
+        raw_name_hdr = handler.headers.get("X-File-Name") or (q_params.get("name") or ["upload.bin"])[0]
+        raw_name = urllib.parse.unquote(raw_name_hdr)
         safe_name = sanitize_filename(raw_name)
         clen = int(handler.headers.get("Content-Length", "0") or "0")
         if clen < 0:
@@ -764,7 +934,7 @@ class QuickShareManager:
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>{html.escape(title)}</title>
   <meta property="og:title" content="{html.escape(title)}" />
   <meta property="og:description" content="{html.escape(og_desc)}" />
@@ -773,100 +943,130 @@ class QuickShareManager:
   <link rel="icon" href="/logo.png" />
   <style>
     :root {{
-      --bg: #07111f;
-      --card: rgba(13, 27, 48, 0.92);
-      --text: #f1f5f9;
+      --bg: #060d18;
+      --card: rgba(13, 24, 42, 0.88);
+      --panel: rgba(7, 15, 29, 0.72);
+      --text: #f8fafc;
       --muted: #94a3b8;
-      --line: rgba(148, 163, 184, 0.18);
+      --line: rgba(148, 163, 184, 0.16);
       --accent: #14b8a6;
       --accent-2: #0ea5e9;
     }}
     * {{ box-sizing: border-box; }}
     body {{
-      margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px;
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: radial-gradient(circle at 50% 0%, #0f3654, var(--bg) 68%);
+      margin: 0; min-height: 100vh; padding: max(22px, 5vh) 16px 36px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background:
+        radial-gradient(900px 480px at 50% -10%, rgba(20,184,166,.26), transparent 60%),
+        radial-gradient(700px 420px at 90% 10%, rgba(56,189,248,.18), transparent 55%),
+        linear-gradient(180deg, #081526 0%, var(--bg) 100%);
       color: var(--text);
     }}
+    .wrap {{ width: 100%; max-width: 660px; margin: 0 auto; }}
     .card {{
-      width: 100%; max-width: 680px; background: var(--card); border: 1px solid var(--line);
-      border-radius: 22px; padding: 28px 30px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+      width: 100%; background: var(--card); border: 1px solid var(--line);
+      border-radius: 26px; padding: 26px 24px; backdrop-filter: blur(18px);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255,255,255,.06);
     }}
-    .head {{ display: flex; align-items: center; gap: 16px; }}
+    .head {{ display: flex; align-items: center; gap: 15px; }}
     .logo {{
-      width: 58px; height: 58px; border-radius: 14px; object-fit: contain;
-      background: rgba(255,255,255,0.04); padding: 6px; border: 1px solid var(--line);
+      width: 56px; height: 56px; border-radius: 16px; object-fit: contain;
+      background: linear-gradient(145deg, rgba(20,184,166,.18), rgba(56,189,248,.1));
+      padding: 6px; border: 1px solid var(--line);
     }}
-    .meta-top {{ font-size: 12px; letter-spacing: .06em; color: #38bdf8; font-weight: 700; text-transform: uppercase; }}
-    h1 {{ margin: 4px 0 0; font-size: 29px; line-height: 1.15; letter-spacing: -.01em; }}
-    .sub {{ margin: 18px 0 6px; font-size: 18px; font-weight: 600; }}
-    .desc {{ margin: 0 0 20px; color: var(--muted); font-size: 14px; line-height: 1.5; }}
+    .meta-top {{
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+      background: rgba(20,184,166,.14); border: 1px solid rgba(45,212,191,.28);
+      font-size: 11px; letter-spacing: .06em; color: #5eead4; font-weight: 700; text-transform: uppercase;
+    }}
+    h1 {{ margin: 6px 0 0; font-size: 27px; line-height: 1.15; letter-spacing: -.02em; }}
+    .sub {{ margin: 16px 0 6px; font-size: 17px; font-weight: 700; }}
+    .desc {{ margin: 0 0 18px; color: var(--muted); font-size: 13.5px; line-height: 1.5; }}
     .file-box {{
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
-      padding: 16px 18px; border-radius: 14px; background: rgba(2, 10, 24, 0.55); border: 1px solid var(--line);
+      padding: 16px 18px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line);
     }}
     .file-meta {{ min-width: 0; flex: 1 1 260px; }}
-    .file-name {{ font-weight: 600; font-size: 15px; word-break: break-word; }}
+    .file-name {{ font-weight: 700; font-size: 15px; word-break: break-word; }}
     .file-info {{ color: var(--muted); font-size: 13px; margin-top: 4px; }}
     .download-btn {{
       display: inline-block; text-decoration: none; border: none; cursor: pointer;
       background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #041322;
-      font-weight: 700; font-size: 14px; padding: 12px 22px; border-radius: 11px; white-space: nowrap;
+      font-weight: 800; font-size: 14px; padding: 12px 22px; border-radius: 12px; white-space: nowrap;
+      box-shadow: 0 10px 24px rgba(14,165,233,.28);
     }}
     .download-btn:hover {{ filter: brightness(1.08); }}
     .pin-row {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }}
     .pin-input {{
-      padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
-      background: rgba(2,10,24,.7); color: var(--text); font-size: 13.5px;
+      padding: 11px 14px; border-radius: 12px; border: 1px solid var(--line);
+      background: var(--panel); color: var(--text); font-size: 14px;
     }}
     .dz-meta {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }}
-    .dz-title {{ font-weight: 700; font-size: 15px; }}
-    .dz-badge {{ font-size: 12px; color: #38bdf8; background: rgba(56,189,248,.12); padding: 4px 10px; border-radius: 999px; }}
-    .drop-area {{
+    .dz-title {{ font-weight: 700; font-size: 15.5px; }}
+    .dz-badge {{ font-size: 12px; color: #5eead4; background: rgba(20,184,166,.14); border: 1px solid rgba(45,212,191,.28); padding: 4px 11px; border-radius: 999px; font-weight: 600; }}
+    .picker-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }}
+    .pick-tile {{
       display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
-      padding: 34px 20px; border-radius: 16px; border: 2px dashed rgba(56,189,248,.45);
-      background: rgba(2, 10, 24, 0.52); cursor: pointer; transition: border-color .18s, background .18s;
+      padding: 22px 14px; border-radius: 18px; border: 1.5px dashed rgba(56,189,248,.42);
+      background: linear-gradient(160deg, rgba(14,165,233,.11), rgba(20,184,166,.08));
+      cursor: pointer; transition: all .16s ease;
     }}
-    .drop-area:hover, .drop-area.over {{ border-color: #14b8a6; background: rgba(20,184,166,.12); }}
-    .drop-icon {{
-      width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center;
-      background: rgba(20,184,166,.18); color: #2dd4bf; font-size: 22px; font-weight: 800; margin-bottom: 10px;
+    .pick-tile:hover, .pick-tile.over {{ border-color: #2dd4bf; background: rgba(20,184,166,.18); transform: translateY(-1px); }}
+    .pick-ico {{
+      width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; margin-bottom: 9px;
+      background: linear-gradient(135deg, #14b8a6, #0ea5e9); color: #041322; font-size: 19px; font-weight: 900;
     }}
-    .drop-heading {{ font-weight: 700; font-size: 15px; }}
-    .drop-sub {{ font-size: 12.5px; color: var(--muted); margin-top: 5px; }}
-    .dz-queue {{ margin-top: 14px; display: grid; gap: 8px; }}
-    .dz-row {{ background: rgba(2,10,24,.6); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }}
+    .pick-t {{ font-size: 14px; font-weight: 750; color: #f8fafc; }}
+    .pick-s {{ font-size: 12px; color: var(--muted); margin-top: 3px; }}
+    .folder-btn {{
+      display: none; width: 100%; padding: 10px 14px; border-radius: 12px; margin-bottom: 12px;
+      border: 1px solid var(--line); background: rgba(255,255,255,.04); color: #cbd5e1;
+      font-size: 13px; font-weight: 650; cursor: pointer; text-align: center;
+    }}
+    .summary-bar {{
+      display: none; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 13px; border-radius: 12px; margin-bottom: 10px;
+      background: rgba(16,185,129,.12); border: 1px solid rgba(16,185,129,.3); font-size: 12.5px; font-weight: 650; color: #a7f3d0;
+    }}
+    .dz-queue {{ display: grid; gap: 8px; }}
+    .dz-row {{ background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }}
     .dz-row-top {{ display: flex; justify-content: space-between; gap: 10px; font-size: 13px; margin-bottom: 6px; }}
     .dz-fname {{ word-break: break-word; font-weight: 600; }}
-    .dz-stat {{ color: #38bdf8; white-space: nowrap; font-weight: 600; }}
-    .dz-bar {{ height: 6px; border-radius: 999px; background: rgba(148,163,184,.2); overflow: hidden; }}
+    .dz-stat {{ color: #38bdf8; white-space: nowrap; font-weight: 700; font-size: 12px; }}
+    .dz-bar {{ height: 6px; border-radius: 999px; background: rgba(148,163,184,.18); overflow: hidden; }}
     .dz-fill {{ height: 100%; width: 0%; background: linear-gradient(90deg, #14b8a6, #38bdf8); transition: width .12s; }}
+    .retry-btn {{
+      margin-top: 6px; padding: 5px 10px; border-radius: 8px; border: 1px solid rgba(251,113,133,.4);
+      background: rgba(251,113,133,.14); color: #fecdd3; font-size: 11.5px; font-weight: 700; cursor: pointer;
+    }}
     .foot {{
       margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
       display: flex; flex-wrap: wrap; gap: 10px 20px; justify-content: space-between;
-      font-size: 13px; color: var(--muted);
+      font-size: 12.5px; color: #64748b;
     }}
-    .foot a {{ color: var(--muted); text-decoration: none; }}
+    .foot a {{ color: #94a3b8; text-decoration: none; }}
     .foot a:hover {{ color: var(--text); text-decoration: underline; }}
   </style>
 </head>
 <body>
-  <main class="card">
-    <div class="head">
-      <img class="logo" src="/logo.png" alt="LEHA AirLink" />
-      <div>
-        <div class="meta-top">by LEHA · Version {ver_esc}</div>
-        <h1>LEHA AirLink</h1>
+  <div class="wrap">
+    <main class="card">
+      <div class="head">
+        <img class="logo" src="/logo.png" alt="LEHA AirLink" />
+        <div>
+          <div class="meta-top">by LEHA · Version {ver_esc}</div>
+          <h1>LEHA AirLink</h1>
+        </div>
       </div>
-    </div>
-    <div class="sub">{html.escape(subtitle)}</div>
-    <p class="desc">{html.escape(desc)}</p>
-    {body_html}
-    <footer class="foot">
-      <span>Copyright © 2026 Le Ha</span>
-      <span>Windows · Android · iOS</span>
-      <a href="{RELEASE_URL}">Install LEHA AirLink</a>
-    </footer>
-  </main>
+      <div class="sub">{html.escape(subtitle)}</div>
+      <p class="desc">{html.escape(desc)}</p>
+      {body_html}
+      <footer class="foot">
+        <span>Copyright © 2026 Le Ha</span>
+        <span>Windows · Android · iOS</span>
+        <a href="{RELEASE_URL}">Install LEHA AirLink</a>
+      </footer>
+    </main>
+  </div>
 </body>
 </html>"""
