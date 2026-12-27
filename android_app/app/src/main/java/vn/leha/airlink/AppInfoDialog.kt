@@ -43,7 +43,7 @@ private val InfoMuted = Color(0xFF475569)
 private val InfoEmerald = Color(0xFF0F766E)
 private val InfoMint = Color(0xFFE6F4F1)
 
-private const val Apache-2.0_LICENSE_TEXT = """Apache License 2.0
+private const val APACHE_LICENSE_TEXT = """Apache License 2.0
 
 Copyright © 2026 Le Ha
 
@@ -51,7 +51,7 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIApache-2.0ED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
 
 /** Render a crisp QR code bitmap using ZXing Core. */
 fun generateQrBitmap(content: String, sizePx: Int = 512): Bitmap? {
@@ -250,7 +250,7 @@ fun AppInfoAndLicenseDialog(
                         border = BorderStroke(1.dp, InfoBorder)
                     ) {
                         Text(
-                            text = Apache-2.0_LICENSE_TEXT,
+                            text = APACHE_LICENSE_TEXT,
                             fontSize = 11.sp,
                             lineHeight = 16.sp,
                             color = InfoMuted,
