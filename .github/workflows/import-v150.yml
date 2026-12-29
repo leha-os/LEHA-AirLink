@@ -16,7 +16,7 @@ jobs:
       - name: Unpack 98 files, preserve media and showcase, set 1.5.0
         run: |
           python3 - <<'PY'
-          import os, re, shutil, subprocess, zipfile
+          import re, shutil, subprocess, zipfile
           from pathlib import Path
           root=Path('.')
           zpath=root/'LEHA-AirLink-v1.5.0.zip'
@@ -44,25 +44,22 @@ jobs:
               for d in dests:
                   assert d and not d.startswith('/') and '..' not in Path(d).parts, d
               tracked=subprocess.check_output(['git','ls-files'],text=True).splitlines()
-              keep_prefixes=('docs/media/',)
               keep_files={'.github/workflows/build-release.yml','.github/workflows/import-v150.yml','LEHA-AirLink-v1.5.0.zip'}
               for f in tracked:
-                  if f not in dests and f not in keep_files and not f.startswith(keep_prefixes):
+                  if f not in dests and f not in keep_files and not f.startswith('docs/media/'):
                       p=root/f
                       if p.exists(): p.unlink(); print('Removed obsolete:',f)
               for info,d in zip(entries,dests):
                   out=root/d
                   out.parent.mkdir(parents=True,exist_ok=True)
                   out.write_bytes(z.read(info.filename))
-          # Restore preserved media kit over any extracted copy
           if media_backup.exists():
               (root/'docs/media').mkdir(parents=True,exist_ok=True)
               shutil.copytree(media_backup,root/'docs/media',dirs_exist_ok=True)
-          # Preserve README showcase if new README lacks it
           readme=root/'README.md'
           if readme.exists() and old_readme:
               text=readme.read_text(encoding='utf-8',errors='ignore')
-              if 'docs/media/leha_airlink_features.png' not in text:
+              if 'docs/media/03-bento-core-features.png' not in text:
                   m=re.search(r'(## Core Features.*?)(?=\n## Key Features)',old_readme,re.S)
                   showcase=m.group(1).strip() if m else ''
                   if showcase:
@@ -70,11 +67,10 @@ jobs:
                           text=text.replace('## Key Features',showcase+'\n\n## Key Features',1)
                       else:
                           text=text.rstrip()+'\n\n'+showcase+'\n'
-              if 'docs/media/leha_airlink_logo.png' not in text:
-                  logo='<p align="center">\n  <img src="docs/media/leha_airlink_logo.png" alt="LEHA AirLink Logo" width="260">\n</p>\n\n'
-                  text=re.sub(r'(^# .*\n)',r'\1\n'+logo,text,count=1,flags=re.M) if re.search(r'^# ',text,re.M) else logo+text
+              if 'docs/media/02-readme-hero-banner.png' not in text:
+                  hero='<p align="center"><img src="docs/media/02-readme-hero-banner.png" alt="LEHA AirLink" width="100%"></p>\n\n'
+                  text=hero+text
               readme.write_text(text,encoding='utf-8')
-          # Ensure current version strings are 1.5.0 (not changelog history)
           binary={'.png','.jpg','.jpeg','.gif','.ico','.apk','.exe','.zip','.jar','.keystore','.jks','.woff','.woff2','.ttf','.mp3','.mp4'}
           changed=[]
           for p in root.rglob('*'):
@@ -90,15 +86,14 @@ jobs:
               if nt!=t:
                   p.write_text(nt,encoding='utf-8'); changed.append(rel)
           print('Version-bumped files:',changed)
-          # Remove temporary import artifacts
           zpath.unlink(missing_ok=True)
           Path('.github/workflows/import-v150.yml').unlink(missing_ok=True)
-          # Verification output
           print(subprocess.check_output(['git','status','--short'],text=True))
           hits=subprocess.run(['grep','-RInE','1\\.5\\.0|versionCode.*150','--exclude-dir=.git','.'],capture_output=True,text=True)
           print(hits.stdout[:12000])
-          assert (root/'docs/media/leha_airlink_features.png').exists(), 'media kit missing'
-          assert 'docs/media/leha_airlink_features.png' in (root/'README.md').read_text(encoding='utf-8',errors='ignore'), 'README showcase missing'
+          assert (root/'docs/media/03-bento-core-features.png').exists(), 'media kit missing'
+          assert (root/'docs/media/02-readme-hero-banner.png').exists(), 'hero media missing'
+          assert 'docs/media/03-bento-core-features.png' in (root/'README.md').read_text(encoding='utf-8',errors='ignore'), 'README showcase missing'
           PY
       - name: Commit imported source
         run: |
