@@ -296,7 +296,7 @@ object LanBridgeClient {
             val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000
                 readTimeout = 90000
-                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.4.2")
+                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.5.0")
             }
             val totalLen = conn.contentLengthLong
             val ext = fileName.substringAfterLast('.', "").lowercase()
@@ -598,7 +598,7 @@ object LanBridgeClient {
                 doOutput = true
                 connectTimeout = 8000
                 readTimeout = 90000
-                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.4.2")
+                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.5.0")
                 setRequestProperty("Content-Type", "application/octet-stream")
                 if (totalSize >= 0) setFixedLengthStreamingMode(totalSize) else setChunkedStreamingMode(IO_BUFFER)
             }
@@ -681,7 +681,7 @@ object LanBridgeClient {
                 connectTimeout = 5000
                 readTimeout = 10000
                 useCaches = false
-                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.4.2")
+                setRequestProperty("User-Agent", "LEHAAirLinkAndroid/1.5.0")
             }
             if (conn.responseCode !in 200..299) return@withContext
             val inp = BufferedInputStream(conn.inputStream, 256 * 1024)
@@ -1611,13 +1611,24 @@ object LanBridgeClient {
             }
         }
 
-    /** Active parallel /24 subnet scan on TCP 53413 to find Z Fold 7 / Tab S9 even when WiFi blocks UDP broadcast. */
+    /** Active parallel /24 subnet scan on TCP 53413 with mutual hello so BOTH devices discover each other instantly. */
     suspend fun scanLanForAndroidPeers(context: Context): List<MeshDeviceItem> = withContext(Dispatchers.IO) {
         val localIp = getLocalWifiIp()
         val parts = localIp.split(".")
         if (parts.size != 4) return@withContext PhoneFileServer.getLiveDirectPeers()
         val prefix = "${parts[0]}.${parts[1]}.${parts[2]}"
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(36)
+        val myId = getLocalDeviceId(context)
+        val myName = getLocalDeviceName(context)
+        val myType = getLocalDeviceType(context)
+        val helloBytes = JSONObject().apply {
+            put("device_id", myId)
+            put("name", myName)
+            put("device_type", myType)
+            put("port", PhoneFileServer.PORT_HTTP)
+            put("remote_screen_active", AndroidScreenCaster.isCasting())
+        }.toString().toByteArray(Charsets.UTF_8)
+
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(64)
         val futures = ArrayList<java.util.concurrent.Future<MeshDeviceItem?>>()
         try {
             for (i in 1..254) {
@@ -1626,12 +1637,16 @@ object LanBridgeClient {
                 futures.add(pool.submit<MeshDeviceItem?> {
                     try {
                         val s = java.net.Socket()
-                        s.connect(java.net.InetSocketAddress(candidate, PhoneFileServer.PORT_HTTP), 220)
+                        s.connect(java.net.InetSocketAddress(candidate, PhoneFileServer.PORT_HTTP), 450)
                         s.close()
-                        val conn = (URL("http://$candidate:${PhoneFileServer.PORT_HTTP}/api/fs/info").openConnection() as HttpURLConnection).apply {
-                            connectTimeout = 500
-                            readTimeout = 800
+                        val conn = (URL("http://$candidate:${PhoneFileServer.PORT_HTTP}/api/peer/hello").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            doOutput = true
+                            connectTimeout = 900
+                            readTimeout = 1200
+                            setRequestProperty("Content-Type", "application/json")
                         }
+                        conn.outputStream.use { it.write(helloBytes) }
                         if (conn.responseCode !in 200..299) {
                             conn.disconnect()
                             return@submit null
@@ -1639,7 +1654,7 @@ object LanBridgeClient {
                         val obj = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
                         conn.disconnect()
                         val pid = obj.optString("device_id", "")
-                        if (pid.isBlank() || pid == getLocalDeviceId(context)) return@submit null
+                        if (pid.isBlank() || pid == myId) return@submit null
                         val peer = MeshDeviceItem(
                             deviceId = pid,
                             name = obj.optString("name", candidate),
@@ -1745,6 +1760,49 @@ object LanBridgeClient {
             conn.responseCode
             conn.disconnect()
         } catch (_: Exception) {
+        }
+    }
+
+    /** Fetch Flow messages from an online Android peer and merge into LocalFlowStore for seamless sync. */
+    suspend fun syncFlowFromAndroidPeer(context: Context, peer: MeshDeviceItem): Int = withContext(Dispatchers.IO) {
+        if (peer.ip.isBlank() || peer.deviceType == "iphone") return@withContext 0
+        try {
+            val conn = (URL("http://${peer.ip}:${peer.agentPort}/api/flow/messages").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 1500
+                readTimeout = 2500
+            }
+            if (conn.responseCode !in 200..299) {
+                conn.disconnect()
+                return@withContext 0
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            val arr = JSONObject(body).optJSONArray("messages") ?: return@withContext 0
+            val existingIds = LocalFlowStore.listMessages(context).map { it.id }.toHashSet()
+            var added = 0
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val id = o.optString("id", "")
+                if (id.isBlank() || id in existingIds) continue
+                val hasFile = o.optBoolean("has_file", false)
+                if (!hasFile) {
+                    val txt = o.optString("text", "")
+                    if (txt.isNotBlank()) {
+                        LocalFlowStore.appendText(
+                            context = context,
+                            text = txt,
+                            senderId = o.optString("sender_id", peer.deviceId),
+                            senderName = o.optString("sender_name", peer.name),
+                            senderType = o.optString("sender_type", peer.deviceType),
+                            msgId = id
+                        )
+                        added++
+                    }
+                }
+            }
+            added
+        } catch (_: Exception) {
+            0
         }
     }
 

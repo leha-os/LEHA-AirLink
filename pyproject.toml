@@ -1,6 +1,6 @@
 [project]
 name = "leha-airlink"
-version = "1.4.2"
+version = "1.5.0"
 description = "Instant cross-platform wireless file transfer, two-way browser dropzones, and head-to-head proximity beam suite by LEHA."
 readme = "README.md"
 license = { text = "Apache-2.0" }

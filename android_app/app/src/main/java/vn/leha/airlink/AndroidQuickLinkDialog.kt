@@ -137,7 +137,8 @@ fun AndroidQuickLinkDialog(
             Toast.makeText(context, "Connect to Wi-Fi or Hotspot first.", Toast.LENGTH_SHORT).show()
             return
         }
-        val shareText = if (pin.isNotBlank()) "$url\nPrivate PIN: $pin" else url
+        val shareText = if (pin.isNotBlank()) "$url
+Private PIN: $pin" else url
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, shareText))
         Toast.makeText(context, if (pin.isNotBlank()) "Link + PIN ($pin) copied!" else "Link copied!", Toast.LENGTH_SHORT).show()

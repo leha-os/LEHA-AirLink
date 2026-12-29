@@ -261,7 +261,7 @@ fun AppInfoAndLicenseDialog(
                             color = InfoInk
                         )
                         Text(
-                            text = "Version 1.4.2 (Build 142) · by LEHA",
+                            text = "Version 1.5.0 (Build 150) · by LEHA",
                             fontSize = 12.5.sp,
                             color = InfoEmerald,
                             fontWeight = FontWeight.SemiBold

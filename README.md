@@ -1,13 +1,6 @@
 <p align="center"><img src="docs/media/02-readme-hero-banner.png" alt="LEHA AirLink" width="100%"></p>
 
 <p align="center">
-  <img alt="Version v1.4.2" src="https://img.shields.io/badge/version-v1.4.2-2563eb?style=for-the-badge">
-  <img alt="Windows and Android" src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-0f766e?style=for-the-badge">
-  <img alt="License Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-334155?style=for-the-badge">
-  <a href="https://github.com/leha-os/LEHA-AirLink/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/download-Latest%20Release-7c3aed?style=for-the-badge"></a>
-</p>
-
-<p align="center">
   <img src="assets/leha_airlink.png" alt="LEHA AirLink Logo" width="108" />
 </p>
 
@@ -15,7 +8,7 @@
 
 <p align="center">
   <b>Instant Cross-Platform Wireless Transfer, Two-Way Browser Dropzones &amp; Touch Beam Suite</b><br/>
-  by LEHA · Version <b>v1.4.2</b> · License: <b>Apache-2.0</b>
+  by LEHA · Version <b>v1.5.0</b> · License: <b>Apache-2.0</b>
 </p>
 
 ---

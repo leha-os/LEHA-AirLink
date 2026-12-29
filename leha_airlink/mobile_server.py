@@ -115,7 +115,7 @@ class MobileBridgeServer:
         return secrets.token_urlsafe(6).replace("-", "").replace("_", "")[:8].lower()
 
     def _apk_file(self) -> Optional[Path]:
-        for name in ("LEHA_AirLink.apk", "LEHA_AirLink_v1.4.2.apk"):
+        for name in ("LEHA_AirLink.apk", "LEHA_AirLink_v1.5.0.apk"):
             candidate = self._assets_dir / name
             if candidate.is_file():
                 return candidate

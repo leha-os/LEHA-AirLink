@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.0] - 2026-12-28
+
+### Fixed & Improved
+- **Zero Radar Notification Spam:** Removed recurring 45-second BLE discovery heads-up alerts in `NearbyRadarManager.kt`. Device discovery is now 100% silent (Samsung Quick Share / AirDrop style) — notifications only fire for real incoming files, Flow messages, or Touch Beam offers.
+- **Instant Zero-Laptop Discovery (2 Androids + 1 iPhone):**
+  - Moved 6-byte IPv4+Port manufacturer data (`0x4C48`) + 16-bit Service UUID (`0x4C48`) into the **primary BLE advertisement packet** (`<= 17 bytes`) with `onResume()` and `onRequestPermissionsResult()` auto-restart in `MainActivity.kt` so Samsung phones & tablets pair immediately after permission grant.
+  - Upgraded `/24` LAN fallback sweep to `450ms` timeout / `64` parallel workers with mutual `/api/peer/hello` exchange and silent background retries when 0 peers are online.
+  - Added built-in **iPhone / Web Mesh Client (`GET /` on TCP 53413)** + `POST /api/mesh/join` + Flow relay in `PhoneFileServer.kt` and a 1-tap `+ iPhone / Web` QR button in `FlowChatTab.kt` so 2 Android devices and an iPhone chat and exchange full-resolution media seamlessly without a laptop.
+  - Prioritized online Android & iPhone peers first in Flow and Transfers instead of displaying an offline PC badge at the front.
+- **Always-On FlowChat:** Removed the blocking `if (!hasAnyPeer)` guard in `FlowChatTab.kt` — messages and files post immediately to `LocalFlowStore`, fan out to all online peers, and auto-sync missed history via `syncFlowFromAndroidPeer()`.
+- **Fluid Organic NameDrop-Style Liquid Light Overlay:** Rebuilt `HeadToHeadTouchOverlay.kt` with multi-harmonic Bezier liquid-light waves billowing from the top speaker/camera bezel, iridescent white-gold/aqua/violet prism refraction, luminous side-edge wrap, live BLE RSSI swelling (`approachRatio`), and instant embedded-IPv4 peer probing on touch.
+
 ## [1.4.2] - 2026-12-28
 
 ### Added

@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 4, 2, 0),
-    prodvers=(1, 4, 2, 0),
+    filevers=(1, 5, 0, 0),
+    prodvers=(1, 5, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -16,12 +16,12 @@ VSVersionInfo(
         [
           StringStruct(u'CompanyName', u'LEHA'),
           StringStruct(u'FileDescription', u'LEHA AirLink — Instant Wireless Transfer & Dropzone Suite'),
-          StringStruct(u'FileVersion', u'1.4.2'),
+          StringStruct(u'FileVersion', u'1.5.0'),
           StringStruct(u'InternalName', u'LEHA_AirLink'),
           StringStruct(u'LegalCopyright', u'Copyright © 2026 Le Ha'),
           StringStruct(u'OriginalFilename', u'LEHA_AirLink.exe'),
           StringStruct(u'ProductName', u'LEHA AirLink'),
-          StringStruct(u'ProductVersion', u'1.4.2')
+          StringStruct(u'ProductVersion', u'1.5.0')
         ]
       )
     ]),
