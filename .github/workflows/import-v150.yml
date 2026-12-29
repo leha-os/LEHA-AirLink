@@ -1,6 +1,8 @@
 name: Import v1.5.0 source
 on:
   workflow_dispatch:
+  push:
+    branches: [import-v1.5.0]
 permissions:
   contents: write
 jobs:
