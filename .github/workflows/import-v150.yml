@@ -100,6 +100,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
+          git checkout HEAD -- '.github/workflows/*'
           git status --short
           git commit -m "Release v1.5.0: import 98-file source, preserve media showcase"
           git push origin HEAD:import-v1.5.0
