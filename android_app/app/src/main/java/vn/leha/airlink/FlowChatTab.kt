@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -84,14 +85,19 @@ fun FlowChatTab(
     val listState = rememberLazyListState()
     val myDeviceId = remember { LanBridgeClient.getLocalDeviceId(context) }
 
-    var messages by remember { mutableStateOf<List<FlowMessageItem>>(emptyList()) }
+    var messages by remember { mutableStateOf(LocalFlowStore.listMessages(context)) }
     var draft by remember { mutableStateOf("") }
     var uploading by remember { mutableStateOf(false) }
+    var showAddIphoneDialog by remember { mutableStateOf(false) }
+    var scanningPeers by remember { mutableStateOf(false) }
     val thumbCache = remember { mutableStateMapOf<String, Bitmap>() }
 
-    val onlineAndroidPeers = meshDevices.filter { it.deviceType != "pc" && it.online && it.ip.isNotBlank() }
+    val directPeers = meshDevices.filter { it.deviceType != "pc" }
+    val onlineDirectPeers = directPeers.filter { it.online && it.ip.isNotBlank() }
+    val onlineAndroidPeers = onlineDirectPeers.filter { it.deviceType != "iphone" && it.agentPort > 0 }
     val usingPcHub = isConnected && bridgeUrl.isNotBlank()
-    val hasAnyPeer = usingPcHub || onlineAndroidPeers.isNotEmpty()
+    val hasAnyPeer = usingPcHub || onlineDirectPeers.isNotEmpty()
+    val hasPairedPc = bridgeUrl.isNotBlank()
 
     fun resolveFlowFileUrl(msgId: String, inline: Boolean): String {
         return if (usingPcHub) {
@@ -101,7 +107,15 @@ fun FlowChatTab(
         }
     }
 
-    // Hybrid sync loop: PC Hub when laptop is online, LocalFlowStore P2P when laptop is offline
+    LaunchedEffect(onlineAndroidPeers.map { it.deviceId }.joinToString(",")) {
+        for (peer in onlineAndroidPeers) {
+            LanBridgeClient.syncFlowFromAndroidPeer(context, peer)
+        }
+        if (!usingPcHub) {
+            messages = LocalFlowStore.listMessages(context)
+        }
+    }
+
     LaunchedEffect(bridgeUrl, usingPcHub) {
         while (isActive) {
             val latest = if (usingPcHub) {
@@ -116,11 +130,10 @@ fun FlowChatTab(
                     listState.animateScrollToItem(latest.lastIndex)
                 }
             }
-            delay(1800)
+            delay(1000)
         }
     }
 
-    // Load inline image previews asynchronously
     LaunchedEffect(messages, usingPcHub) {
         for (m in messages) {
             if (m.hasFile && m.kind == "image" && m.id !in thumbCache) {
@@ -133,48 +146,40 @@ fun FlowChatTab(
 
     val attachPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        if (!hasAnyPeer) {
-            onRequestConnect()
-            return@rememberLauncherForActivityResult
-        }
         val cap = draft.trim()
         draft = ""
         scope.launch {
             uploading = true
-            if (usingPcHub) {
-                for ((idx, uri) in uris.withIndex()) {
-                    LanBridgeClient.uploadFlowFile(context, bridgeUrl, uri, if (idx == 0) cap else "")
+            val myName = LanBridgeClient.getLocalDeviceName(context)
+            val myType = LanBridgeClient.getLocalDeviceType(context)
+            for ((idx, uri) in uris.withIndex()) {
+                val fName = LanBridgeClient.resolveDisplayName(context, uri)
+                val fSize = LanBridgeClient.resolveFileSize(context, uri)
+                val saved = context.contentResolver.openInputStream(uri)?.use { inp ->
+                    LocalFlowStore.appendStreamFile(
+                        context = context,
+                        fileName = fName,
+                        input = inp,
+                        contentLength = fSize,
+                        senderId = myDeviceId,
+                        senderName = myName,
+                        senderType = myType,
+                        caption = if (idx == 0) cap else ""
+                    )
                 }
-                messages = LanBridgeClient.fetchFlowMessages(bridgeUrl)
-            } else {
-                val myName = LanBridgeClient.getLocalDeviceName(context)
-                val myType = LanBridgeClient.getLocalDeviceType(context)
-                for ((idx, uri) in uris.withIndex()) {
-                    val fName = LanBridgeClient.resolveDisplayName(context, uri)
-                    val fSize = LanBridgeClient.resolveFileSize(context, uri)
-                    val saved = context.contentResolver.openInputStream(uri)?.use { inp ->
-                        LocalFlowStore.appendStreamFile(
-                            context = context,
-                            fileName = fName,
-                            input = inp,
-                            contentLength = fSize,
-                            senderId = myDeviceId,
-                            senderName = myName,
-                            senderType = myType,
-                            caption = if (idx == 0) cap else ""
-                        )
-                    }
-                    if (saved != null) {
-                        val att = LocalFlowStore.getAttachmentFile(context, saved.id)
-                        if (att != null) {
-                            for (peer in onlineAndroidPeers) {
-                                LanBridgeClient.pushFlowFileToAndroidPeer(peer, saved, att.first)
-                            }
+                if (saved != null) {
+                    val att = LocalFlowStore.getAttachmentFile(context, saved.id)
+                    if (att != null) {
+                        for (peer in onlineAndroidPeers) {
+                            LanBridgeClient.pushFlowFileToAndroidPeer(peer, saved, att.first)
                         }
                     }
                 }
-                messages = LocalFlowStore.listMessages(context)
+                if (usingPcHub) {
+                    LanBridgeClient.uploadFlowFile(context, bridgeUrl, uri, if (idx == 0) cap else "")
+                }
             }
+            messages = if (usingPcHub) LanBridgeClient.fetchFlowMessages(bridgeUrl) else LocalFlowStore.listMessages(context)
             uploading = false
             if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
         }
@@ -187,7 +192,6 @@ fun FlowChatTab(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Connected Multi-Device Flow Roster Bar
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
@@ -200,43 +204,106 @@ fun FlowChatTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "FLOW ĐA THIẾT BỊ",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.7.sp,
-                        color = Color(0xFF64748B)
-                    )
-                    Text(
-                        text = when {
-                            usingPcHub -> "3 chiều (Qua PC)"
-                            onlineAndroidPeers.isNotEmpty() -> "P2P Trực tiếp (Không cần PC)"
-                            else -> "Chờ kết nối"
-                        },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (hasAnyPeer) FlowEmerald else FlowMuted
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "FLOW MESH",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.7.sp,
+                            color = Color(0xFF64748B)
+                        )
+                        Text(
+                            text = when {
+                                usingPcHub && onlineDirectPeers.isNotEmpty() -> "PC + ${onlineDirectPeers.size} thiết bị"
+                                usingPcHub -> "Đang nối PC"
+                                onlineDirectPeers.isNotEmpty() -> "${onlineDirectPeers.size} máy P2P trực tiếp"
+                                else -> "Sẵn sàng (Local + P2P)"
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (hasAnyPeer) FlowEmerald else FlowMuted
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    if (!scanningPeers) {
+                                        scanningPeers = true
+                                        scope.launch {
+                                            val found = LanBridgeClient.scanLanForAndroidPeers(context)
+                                            scanningPeers = false
+                                            Toast.makeText(
+                                                context,
+                                                if (found.isNotEmpty()) "Đã nối ${found.size} thiết bị cùng Wi-Fi" else "Không thấy thêm thiết bị nào trên Wi-Fi",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                },
+                            shape = RoundedCornerShape(8.dp),
+                            color = FlowBg,
+                            border = BorderStroke(1.dp, FlowBorder)
+                        ) {
+                            Text(
+                                if (scanningPeers) "Đang quét..." else "Quét nhanh",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FlowEmerald,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showAddIphoneDialog = true },
+                            shape = RoundedCornerShape(8.dp),
+                            color = FlowMint,
+                            border = BorderStroke(1.dp, FlowEmerald)
+                        ) {
+                            Text(
+                                "+ iPhone / Web",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = FlowEmerald,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        FlowDeviceBadge(name = pcName, online = isConnected, icon = Icons.Outlined.Laptop)
+                    items(directPeers.filter { it.online }, key = { "on_${it.deviceId}" }) { dev ->
+                        FlowDeviceBadge(
+                            name = dev.name,
+                            online = true,
+                            icon = if (dev.deviceType == "tablet") Icons.Outlined.TabletAndroid else Icons.Outlined.Smartphone
+                        )
+                    }
+                    if (isConnected) {
+                        item {
+                            FlowDeviceBadge(name = pcName, online = true, icon = Icons.Outlined.Laptop)
+                        }
                     }
                     item {
                         FlowDeviceBadge(name = "Máy này", online = true, icon = Icons.Outlined.Smartphone)
                     }
-                    items(meshDevices.filter { it.deviceType != "pc" }, key = { it.deviceId }) { dev ->
+                    items(directPeers.filter { !it.online }, key = { "off_${it.deviceId}" }) { dev ->
                         FlowDeviceBadge(
                             name = dev.name,
-                            online = dev.online,
+                            online = false,
                             icon = if (dev.deviceType == "tablet") Icons.Outlined.TabletAndroid else Icons.Outlined.Smartphone
                         )
+                    }
+                    if (!isConnected && hasPairedPc) {
+                        item {
+                            FlowDeviceBadge(name = pcName, online = false, icon = Icons.Outlined.Laptop)
+                        }
                     }
                 }
             }
         }
 
-        // Chronological Flow Timeline
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (messages.isEmpty()) {
                 Surface(
@@ -247,17 +314,19 @@ fun FlowChatTab(
                 ) {
                     Column(
                         modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("Dòng thời gian Flow chung", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = FlowInk)
                         Text(
-                            when {
-                                usingPcHub -> "Gửi tin nhắn, liên kết, ảnh hoặc tệp — đồng bộ trực tiếp giữa Laptop, điện thoại và máy tính bảng."
-                                onlineAndroidPeers.isNotEmpty() -> "Đang liên kết P2P trực tiếp với ${onlineAndroidPeers.joinToString(", ") { it.name }} (không cần laptop)."
-                                else -> "Mở LEHA AirLink trên thiết bị kia cùng WiFi hoặc quét mã QR trong mục Thiết bị để kết nối trực tiếp."
-                            },
+                            "Flow Chat Đa Thiết Bị (Android · iPhone · PC)",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = FlowInk
+                        )
+                        Text(
+                            "Nhắn tin, dán link hoặc gửi ảnh/tệp gốc ngay bên dưới — không cần chờ bật Laptop. Bấm '+ iPhone / Web' ở góc trên để thêm iPhone vào phòng chat ngay.",
                             fontSize = 12.5.sp,
-                            color = FlowMuted
+                            color = FlowMuted,
+                            lineHeight = 18.sp
                         )
                     }
                 }
@@ -265,24 +334,25 @@ fun FlowChatTab(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp)
                 ) {
                     items(messages, key = { it.id }) { m ->
-                        val mine = m.senderId == myDeviceId
-                        val bubbleBg = if (mine) FlowEmerald else FlowCard
-                        val bubbleFg = if (mine) Color.White else FlowInk
-                        val bubbleSub = if (mine) Color(0xFFD9F2EE) else FlowMuted
-                        val bubbleBorder = if (mine) FlowEmerald else FlowBorder
-
+                        val isMine = m.senderId == myDeviceId
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start
+                            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
                         ) {
                             Surface(
                                 modifier = Modifier.widthIn(max = 310.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                color = bubbleBg,
-                                border = BorderStroke(1.dp, bubbleBorder)
+                                shape = RoundedCornerShape(
+                                    topStart = 16.dp,
+                                    topEnd = 16.dp,
+                                    bottomStart = if (isMine) 16.dp else 4.dp,
+                                    bottomEnd = if (isMine) 4.dp else 16.dp
+                                ),
+                                color = if (isMine) FlowEmerald else FlowCard,
+                                border = if (isMine) null else BorderStroke(1.dp, FlowBorder)
                             ) {
                                 Column(
                                     modifier = Modifier.padding(12.dp),
@@ -294,125 +364,142 @@ fun FlowChatTab(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = if (mine) "Bạn" else m.senderName,
+                                            text = if (isMine) "Bạn" else m.senderName,
                                             fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = bubbleSub,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isMine) Color(0xFFC8EDE8) else FlowEmerald,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Spacer(Modifier.width(8.dp))
-                                        Text(fmtFlowTime(m.timestamp), fontSize = 10.5.sp, color = bubbleSub)
+                                        Text(
+                                            text = fmtFlowTime(m.timestamp),
+                                            fontSize = 10.5.sp,
+                                            color = if (isMine) Color(0xFFC8EDE8) else FlowMuted
+                                        )
+                                    }
+
+                                    if (m.hasFile) {
+                                        if (m.kind == "image") {
+                                            val bmp = thumbCache[m.id]
+                                            if (bmp != null) {
+                                                Image(
+                                                    bitmap = bmp.asImageBitmap(),
+                                                    contentDescription = m.fileName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 120.dp, max = 220.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable {
+                                                            scope.launch {
+                                                                val dl = resolveFlowFileUrl(m.id, inline = false)
+                                                                val r = LanBridgeClient.downloadAndSaveToGallery(context, dl, m.fileName) {}
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    if (r.isSuccess) "Đã lưu ảnh vào Bộ sưu tập" else "Lỗi lưu ảnh",
+                                                                    Toast.LENGTH_SHORT
+                                                                ).show()
+                                                            }
+                                                        }
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isMine) Color(0xFF0B5F58) else FlowBg,
+                                            border = BorderStroke(1.dp, if (isMine) Color(0xFF1A847A) else FlowBorder)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    if (m.kind == "video") Icons.Outlined.PlayCircle else Icons.Outlined.InsertDriveFile,
+                                                    contentDescription = null,
+                                                    tint = if (isMine) Color.White else FlowEmerald,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        m.fileName,
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = if (isMine) Color.White else FlowInk,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        fmtFlowBytes(m.fileSize),
+                                                        fontSize = 10.5.sp,
+                                                        color = if (isMine) Color(0xFFC8EDE8) else FlowMuted
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            val dl = resolveFlowFileUrl(m.id, inline = false)
+                                                            val r = LanBridgeClient.downloadAndSaveToGallery(context, dl, m.fileName) {}
+                                                            Toast.makeText(
+                                                                context,
+                                                                if (r.isSuccess) "Đã tải về máy" else "Lỗi tải tệp",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Outlined.Download,
+                                                        contentDescription = "Tải xuống",
+                                                        tint = if (isMine) Color.White else FlowEmerald,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
 
                                     if (m.text.isNotBlank()) {
                                         Text(
                                             text = m.text,
                                             fontSize = 13.5.sp,
-                                            color = bubbleFg,
+                                            color = if (isMine) Color.White else FlowInk,
                                             textDecoration = if (m.isUrl) TextDecoration.Underline else TextDecoration.None,
-                                            modifier = if (m.isUrl) {
-                                                Modifier.clickable {
+                                            modifier = Modifier.clickable {
+                                                if (m.isUrl) {
                                                     try {
                                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(m.text)))
-                                                    } catch (_: Exception) {
-                                                    }
+                                                    } catch (_: Exception) {}
+                                                } else {
+                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                    cm.setPrimaryClip(ClipData.newPlainText("Flow", m.text))
+                                                    Toast.makeText(context, "Đã sao chép", Toast.LENGTH_SHORT).show()
                                                 }
-                                            } else Modifier
+                                            }
                                         )
                                     }
 
-                                    if (m.hasFile) {
-                                        val bmp = thumbCache[m.id]
-                                        if (m.kind == "image" && bmp != null) {
-                                            Image(
-                                                bitmap = bmp.asImageBitmap(),
-                                                contentDescription = m.fileName,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(min = 120.dp, max = 210.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .clickable {
-                                                        val viewUrl = resolveFlowFileUrl(m.id, inline = true)
-                                                        try {
-                                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(viewUrl)))
-                                                        } catch (_: Exception) {
-                                                        }
-                                                    }
-                                            )
-                                        }
-
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = FlowCard,
-                                            border = BorderStroke(1.dp, FlowBorder)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        m.fileName,
-                                                        fontSize = 12.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = FlowInk,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(fmtFlowBytes(m.fileSize), fontSize = 11.sp, color = FlowMuted)
-                                                }
-                                                IconButton(
-                                                    onClick = {
-                                                        val dlUrl = resolveFlowFileUrl(m.id, inline = false)
-                                                        scope.launch {
-                                                            val r = LanBridgeClient.downloadAndSaveToGallery(context, dlUrl, m.fileName)
-                                                            Toast.makeText(
-                                                                context,
-                                                                if (r.isSuccess) "Đã lưu: ${r.getOrDefault(m.fileName)}" else "Lỗi tải tệp",
-                                                                Toast.LENGTH_SHORT
-                                                            ).show()
-                                                        }
-                                                    },
-                                                    modifier = Modifier.size(34.dp)
-                                                ) {
-                                                    Icon(Icons.Outlined.Download, contentDescription = "Lưu", tint = FlowEmerald, modifier = Modifier.size(18.dp))
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        if (m.text.isNotBlank()) {
-                                            Text(
-                                                "Sao chép",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = bubbleSub,
-                                                modifier = Modifier.clickable {
-                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                    cm.setPrimaryClip(ClipData.newPlainText("LEHA Flow", m.text))
-                                                    Toast.makeText(context, "Đã sao chép", Toast.LENGTH_SHORT).show()
-                                                }
-                                            )
-                                        }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         Text(
-                                            "Xóa",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (mine) Color(0xFFFDE68A) else FlowDanger,
+                                            text = "Xóa",
+                                            fontSize = 10.5.sp,
+                                            color = if (isMine) Color(0xFFC8EDE8) else FlowDanger,
                                             modifier = Modifier.clickable {
                                                 scope.launch {
-                                                    if (usingPcHub) {
-                                                        messages = LanBridgeClient.deleteFlowMessage(bridgeUrl, m.id)
+                                                    LocalFlowStore.deleteMessage(context, m.id)
+                                                    for (peer in onlineAndroidPeers) {
+                                                        LanBridgeClient.deleteFlowMessageOnAndroidPeer(peer, m.id)
+                                                    }
+                                                    messages = if (usingPcHub) {
+                                                        LanBridgeClient.deleteFlowMessage(bridgeUrl, m.id)
                                                     } else {
-                                                        LocalFlowStore.deleteMessage(context, m.id)
-                                                        for (peer in onlineAndroidPeers) {
-                                                            LanBridgeClient.deleteFlowMessageOnAndroidPeer(peer, m.id)
-                                                        }
-                                                        messages = LocalFlowStore.listMessages(context)
+                                                        LocalFlowStore.listMessages(context)
                                                     }
                                                 }
                                             }
@@ -426,7 +513,6 @@ fun FlowChatTab(
             }
         }
 
-        // Bottom Composer Bar
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
@@ -459,7 +545,7 @@ fun FlowChatTab(
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
-                    placeholder = { Text("Nhắn tin chung các thiết bị...", fontSize = 13.sp, color = FlowMuted) },
+                    placeholder = { Text("Nhắn tin & gửi ảnh giữa các máy...", fontSize = 13.sp, color = FlowMuted) },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = FlowEmerald,
                         unfocusedBorderColor = FlowBorder,
@@ -472,28 +558,25 @@ fun FlowChatTab(
                     onClick = {
                         val txt = draft.trim()
                         if (txt.isNotEmpty()) {
-                            if (!hasAnyPeer) {
-                                onRequestConnect()
-                            } else {
-                                draft = ""
-                                scope.launch {
-                                    if (usingPcHub) {
-                                        messages = LanBridgeClient.postFlowText(context, bridgeUrl, txt)
-                                    } else {
-                                        val saved = LocalFlowStore.appendText(
-                                            context = context,
-                                            text = txt,
-                                            senderId = myDeviceId,
-                                            senderName = LanBridgeClient.getLocalDeviceName(context),
-                                            senderType = LanBridgeClient.getLocalDeviceType(context)
-                                        )
-                                        if (saved != null) {
-                                            for (peer in onlineAndroidPeers) {
-                                                LanBridgeClient.pushFlowTextToAndroidPeer(peer, saved)
-                                            }
-                                        }
-                                        messages = LocalFlowStore.listMessages(context)
+                            draft = ""
+                            scope.launch {
+                                val saved = LocalFlowStore.appendText(
+                                    context = context,
+                                    text = txt,
+                                    senderId = myDeviceId,
+                                    senderName = LanBridgeClient.getLocalDeviceName(context),
+                                    senderType = LanBridgeClient.getLocalDeviceType(context)
+                                )
+                                messages = LocalFlowStore.listMessages(context)
+                                if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+
+                                if (saved != null) {
+                                    for (peer in onlineAndroidPeers) {
+                                        LanBridgeClient.pushFlowTextToAndroidPeer(peer, saved)
                                     }
+                                }
+                                if (usingPcHub) {
+                                    messages = LanBridgeClient.postFlowText(context, bridgeUrl, txt)
                                     if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
                                 }
                             }
@@ -505,6 +588,56 @@ fun FlowChatTab(
                     contentPadding = PaddingValues(horizontal = 14.dp)
                 ) {
                     Icon(Icons.Outlined.Send, contentDescription = "Gửi", modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+
+    if (showAddIphoneDialog) {
+        val meshUrl = remember { PhoneFileServer.buildPhoneShareUrl("/") }
+        Dialog(onDismissRequest = { showAddIphoneDialog = false }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                color = FlowCard,
+                border = BorderStroke(1.dp, FlowBorder),
+                shadowElevation = 8.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Thêm iPhone / Web vào Flow Mesh", fontWeight = FontWeight.Bold, fontSize = 16.5.sp, color = FlowInk)
+                    Text(
+                        "Mở Camera trên iPhone quét mã QR này (cùng Wi-Fi hoặc phát Hotspot). iPhone sẽ vào thẳng phòng chat Flow & truyền ảnh/tệp với cả 2 máy Android — không cần cài app.",
+                        fontSize = 12.5.sp,
+                        color = FlowMuted,
+                        lineHeight = 18.sp
+                    )
+                    PeerQrCodeBox(content = meshUrl, sizeDp = 176)
+                    if (meshUrl.isNotBlank()) {
+                        Text(meshUrl, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = FlowEmerald, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                if (meshUrl.isNotBlank()) {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("LEHA Mesh", meshUrl))
+                                    Toast.makeText(context, "Đã copy link Mesh!", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(11.dp)
+                        ) { Text("Copy Link", fontSize = 12.5.sp) }
+                        Button(
+                            onClick = { showAddIphoneDialog = false },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(11.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = FlowEmerald)
+                        ) { Text("Đóng", fontSize = 12.5.sp) }
+                    }
                 }
             }
         }

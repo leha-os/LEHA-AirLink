@@ -437,7 +437,7 @@ object PhoneFileServer {
                     put("name", deviceDisplayName())
                     put("device_type", currentDeviceType())
                     put("port", PORT_HTTP)
-                    put("version", "1.4.2")
+                    put("version", "1.5.0")
                     put("agent_active", true)
                     put("storage_ready", hasAllFilesPermission())
                     put("remote_screen_active", AndroidScreenCaster.isCasting())
@@ -592,6 +592,53 @@ object PhoneFileServer {
                 val remoteIp = sock.inetAddress?.hostAddress ?: ""
 
                 when {
+                    method == "GET" && (path == "/" || path == "/mesh" || path == "/iphone") -> {
+                        handleServeWebMeshClient(out)
+                    }
+                    method == "GET" && path == "/api/mesh/peers" -> {
+                        val arr = JSONArray()
+                        arr.put(JSONObject().apply {
+                            put("device_id", currentDeviceId())
+                            put("name", deviceDisplayName())
+                            put("device_type", currentDeviceType())
+                            put("ip", LanBridgeClient.getLocalWifiIp())
+                            put("online", true)
+                            put("is_self", true)
+                        })
+                        for (p in getLiveDirectPeers()) {
+                            arr.put(JSONObject().apply {
+                                put("device_id", p.deviceId)
+                                put("name", p.name)
+                                put("device_type", p.deviceType)
+                                put("ip", p.ip)
+                                put("online", p.online)
+                                put("is_self", false)
+                            })
+                        }
+                        sendJson(out, 200, JSONObject().put("ok", true).put("host_name", deviceDisplayName()).put("peers", arr))
+                    }
+                    method == "POST" && path == "/api/mesh/join" -> {
+                        val body = try { JSONObject(String(readBodyBytes(input, contentLength), Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
+                        val pid = body.optString("device_id", "web-$remoteIp")
+                        val pName = body.optString("name", "iPhone ($remoteIp)").ifBlank { "iPhone" }
+                        val pType = body.optString("device_type", "iphone")
+                        if (pid.isNotBlank() && pid != currentDeviceId()) {
+                            registerDirectPeer(
+                                MeshDeviceItem(
+                                    deviceId = pid,
+                                    name = pName,
+                                    deviceType = pType,
+                                    ip = remoteIp,
+                                    agentPort = 0,
+                                    mac = "",
+                                    online = true,
+                                    isSelf = false,
+                                    remoteScreenActive = false
+                                )
+                            )
+                        }
+                        sendJson(out, 200, JSONObject().put("ok", true).put("host_name", deviceDisplayName()).put("device_id", pid))
+                    }
                     method == "GET" && path == "/api/fs/info" -> {
                         val obj = JSONObject().apply {
                             put("ok", true)
@@ -599,7 +646,7 @@ object PhoneFileServer {
                             put("name", deviceDisplayName())
                             put("device_type", currentDeviceType())
                             put("port", PORT_HTTP)
-                            put("version", "1.4.2")
+                            put("version", "1.5.0")
                             put("writable", hasAllFilesPermission())
                             put("storage_ready", hasAllFilesPermission())
                             put("remote_screen_active", AndroidScreenCaster.isCasting())
@@ -678,7 +725,30 @@ object PhoneFileServer {
                             )
                         } else null
                         if (ctx != null && item != null && item.senderId != currentDeviceId()) {
-                            OfflineOutboxManager.showTransferNotification(ctx, "Flow từ ${item.senderName}", item.text)
+                            OfflineOutboxManager.showTransferNotification(ctx, "Flow · ${item.senderName}", item.text)
+                            if (!body.optBoolean("relayed", false)) {
+                                val relayBody = JSONObject().apply {
+                                    put("id", item.id)
+                                    put("text", item.text)
+                                    put("sender_id", item.senderId)
+                                    put("sender_name", item.senderName)
+                                    put("sender_type", item.senderType)
+                                    put("relayed", true)
+                                }.toString().toByteArray(Charsets.UTF_8)
+                                for (peer in getLiveDirectPeers()) {
+                                    if (!peer.online || peer.deviceType == "iphone" || peer.agentPort <= 0 || peer.ip == remoteIp) continue
+                                    pool.execute {
+                                        runCatching {
+                                            val c = (URL("http://${peer.ip}:${peer.agentPort}/api/flow/text").openConnection() as HttpURLConnection).apply {
+                                                requestMethod = "POST"; doOutput = true; connectTimeout = 1500; readTimeout = 2000
+                                                setRequestProperty("Content-Type", "application/json")
+                                            }
+                                            c.outputStream.use { it.write(relayBody) }
+                                            c.responseCode; c.disconnect()
+                                        }
+                                    }
+                                }
+                            }
                         }
                         val arr = if (ctx != null) LocalFlowStore.listMessagesJson(ctx) else JSONArray()
                         sendJson(out, if (item != null) 200 else 400, JSONObject().put("ok", item != null).put("messages", arr))
@@ -699,7 +769,36 @@ object PhoneFileServer {
                             )
                         } else null
                         if (ctx != null && item != null && item.senderId != currentDeviceId()) {
-                            OfflineOutboxManager.showTransferNotification(ctx, "Flow từ ${item.senderName}", "Đã gửi tệp: ${item.fileName}")
+                            OfflineOutboxManager.showTransferNotification(ctx, "Flow · ${item.senderName}", "Sent file: ${item.fileName}")
+                            if (params["relayed"] != "1") {
+                                val att = LocalFlowStore.getAttachmentFile(ctx, item.id)
+                                if (att != null) {
+                                    val srcFile = att.first
+                                    for (peer in getLiveDirectPeers()) {
+                                        if (!peer.online || peer.deviceType == "iphone" || peer.agentPort <= 0 || peer.ip == remoteIp) continue
+                                        pool.execute {
+                                            runCatching {
+                                                val u = "http://${peer.ip}:${peer.agentPort}/api/flow/upload" +
+                                                    "?id=${URLEncoder.encode(item.id, "UTF-8")}" +
+                                                    "&sender_id=${URLEncoder.encode(item.senderId, "UTF-8")}" +
+                                                    "&sender_name=${URLEncoder.encode(item.senderName, "UTF-8")}" +
+                                                    "&sender_type=${URLEncoder.encode(item.senderType, "UTF-8")}" +
+                                                    "&name=${URLEncoder.encode(item.fileName, "UTF-8")}" +
+                                                    "&relayed=1"
+                                                val c = (URL(u).openConnection() as HttpURLConnection).apply {
+                                                    requestMethod = "PUT"; doOutput = true; connectTimeout = 2500; readTimeout = 30000
+                                                    setFixedLengthStreamingMode(srcFile.length())
+                                                    setRequestProperty("Content-Type", "application/octet-stream")
+                                                }
+                                                BufferedInputStream(FileInputStream(srcFile), 131072).use { fi ->
+                                                    BufferedOutputStream(c.outputStream, 131072).use { fo -> fi.copyTo(fo, 131072); fo.flush() }
+                                                }
+                                                c.responseCode; c.disconnect()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         sendJson(out, if (item != null) 200 else 500, JSONObject().put("ok", item != null))
                     }
@@ -1269,6 +1368,168 @@ object PhoneFileServer {
         sendJson(out, if (ok) 200 else 400, JSONObject().put("ok", ok))
     }
 
+    private fun handleServeWebMeshClient(out: OutputStream) {
+        val host = escapeHtml(deviceDisplayName())
+        val htmlDoc = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-title" content="LEHA AirLink"/>
+<title>LEHA AirLink · iPhone &amp; Mesh Flow</title>
+<link rel="icon" href="/logo.png"/>
+<link rel="apple-touch-icon" href="/logo.png"/>
+<style>
+  :root{--bg:#060e1a;--card:rgba(13,25,44,.9);--panel:rgba(6,14,26,.78);--line:rgba(148,163,184,.18);--ink:#f8fafc;--muted:#94a3b8;--teal:#14b8a6;--sky:#38bdf8;}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;flex-direction:column;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:radial-gradient(800px 420px at 50% -10%,rgba(20,184,166,.26),transparent 62%),var(--bg)}
+  .top{padding:max(14px,env(safe-area-inset-top)) 16px 12px;background:rgba(8,18,34,.92);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:0;z-index:10;backdrop-filter:blur(16px)}
+  .brand{display:flex;align-items:center;gap:10px}
+  .brand img{width:36px;height:36px;border-radius:10px}
+  .bt{font-weight:800;font-size:16px}.bs{font-size:11.5px;color:#5eead4;font-weight:600}
+  .name-btn{background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.34);color:#e0f2fe;border-radius:999px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer}
+  .peers{display:flex;gap:8px;overflow-x:auto;padding:10px 16px;border-bottom:1px solid var(--line);background:rgba(7,16,30,.72)}
+  .pchip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;background:rgba(20,184,166,.16);border:1px solid rgba(45,212,191,.36);font-size:12px;font-weight:700;white-space:nowrap;color:#ccfbf1}
+  .pchip .dot{width:7px;height:7px;border-radius:50%;background:#2dd4bf}
+  .feed{flex:1;padding:14px 16px;display:flex;flex-direction:column;gap:10px;max-width:740px;width:100%;margin:0 auto}
+  .msg{max-width:86%;padding:10px 13px;border-radius:16px;background:var(--card);border:1px solid var(--line);align-self:flex-start}
+  .msg.me{align-self:flex-end;background:linear-gradient(135deg,rgba(15,118,110,.45),rgba(14,165,233,.32));border-color:rgba(45,212,191,.42)}
+  .ms{font-size:11px;font-weight:700;color:#5eead4;margin-bottom:4px}
+  .mt{font-size:14px;line-height:1.45;word-break:break-word;white-space:pre-wrap}
+  .mf{margin-top:6px;display:flex;flex-direction:column;gap:6px}
+  .mf img{max-width:240px;border-radius:12px;border:1px solid var(--line)}
+  .dl{display:inline-block;padding:7px 12px;border-radius:10px;background:rgba(45,212,191,.2);border:1px solid rgba(45,212,191,.4);color:#99f6e4;text-decoration:none;font-size:12.5px;font-weight:700;width:fit-content}
+  .bar{position:sticky;bottom:0;padding:10px 12px max(12px,env(safe-area-inset-bottom));background:rgba(8,18,34,.96);border-top:1px solid var(--line);display:flex;gap:8px;align-items:center}
+  .bar-in{max-width:740px;width:100%;margin:0 auto;display:flex;gap:8px;align-items:center}
+  .ico-btn{width:42px;height:42px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:#5eead4;font-size:18px;display:grid;place-items:center;cursor:pointer;flex-shrink:0}
+  .txt{flex:1;padding:11px 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font-size:14.5px;outline:none}
+  .send{padding:11px 16px;border-radius:12px;border:none;background:linear-gradient(135deg,#14b8a6,#0ea5e9);color:#041322;font-weight:800;font-size:14px;cursor:pointer}
+  .prog{position:fixed;left:16px;right:16px;bottom:76px;max-width:520px;margin:0 auto;background:#0d1e36;border:1px solid #2dd4bf;border-radius:12px;padding:10px 14px;font-size:13px;display:none}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="/logo.png" alt="LEHA"/><div><div class="bt">LEHA AirLink Mesh</div><div class="bs">Connected to $host</div></div></div>
+  <button class="name-btn" id="nameBtn">iPhone</button>
+</header>
+<div class="peers" id="peersRow"></div>
+<main class="feed" id="feed"></main>
+<div class="prog" id="prog"></div>
+<footer class="bar">
+  <div class="bar-in">
+    <label class="ico-btn" title="Send Photos/Videos"><input id="mediaIn" type="file" accept="image/*,video/*" multiple style="display:none"/>🖼</label>
+    <label class="ico-btn" title="Send Any File"><input id="fileIn" type="file" multiple style="display:none"/>📎</label>
+    <input class="txt" id="msgIn" placeholder="Message &amp; share across all devices..."/>
+    <button class="send" id="sendBtn">Send</button>
+  </div>
+</footer>
+<script>
+(function(){
+  const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  let myId = localStorage.getItem("leha_web_id") || ("web-" + Math.random().toString(36).slice(2,10));
+  localStorage.setItem("leha_web_id", myId);
+  let myName = localStorage.getItem("leha_web_name") || (isIOS ? "iPhone" : "Web Device");
+  const myType = isIOS ? "iphone" : "phone";
+  const nameBtn = document.getElementById("nameBtn");
+  nameBtn.textContent = myName;
+  nameBtn.onclick = () => {
+    const next = prompt("Your device name on LEHA Mesh:", myName);
+    if (next && next.trim()) { myName = next.trim(); localStorage.setItem("leha_web_name", myName); nameBtn.textContent = myName; joinMesh(); }
+  };
+
+  async function joinMesh() {
+    try {
+      await fetch("/api/mesh/join", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({device_id:myId, name:myName, device_type:myType}) });
+    } catch(_){}
+  }
+
+  let lastSig = "";
+  async function syncAll() {
+    try {
+      const [pr, mr] = await Promise.all([fetch("/api/mesh/peers"), fetch("/api/flow/messages")]);
+      const pd = await pr.json();
+      const peersRow = document.getElementById("peersRow");
+      peersRow.innerHTML = (pd.peers || []).filter(p => p.online).map(p =>
+        '<span class="pchip"><span class="dot"></span>' + (p.name || "Device").replace(/</g,"&lt;") + '</span>'
+      ).join("");
+      const md = await mr.json();
+      const msgs = md.messages || [];
+      const sig = msgs.length + ":" + (msgs.length ? msgs[msgs.length-1].id : "");
+      if (sig !== lastSig) {
+        lastSig = sig;
+        const feed = document.getElementById("feed");
+        feed.innerHTML = msgs.map(m => {
+          const mine = m.sender_id === myId;
+          let media = "";
+          if (m.has_file) {
+            const url = "/api/flow/file/" + encodeURIComponent(m.id);
+            const img = m.kind === "image" ? '<img src="'+url+'" loading="lazy"/>' : '';
+            media = '<div class="mf">' + img + '<a class="dl" href="'+url+'" download="'+(m.file_name||"file").replace(/"/g,"")+'">⬇ '+(m.file_name||"Download").replace(/</g,"&lt;")+'</a></div>';
+          }
+          const txt = m.text ? '<div class="mt">'+m.text.replace(/</g,"&lt;")+'</div>' : '';
+          return '<div class="msg'+(mine?' me':'')+'"><div class="ms">'+(m.sender_name||"Device").replace(/</g,"&lt;")+'</div>'+txt+media+'</div>';
+        }).join("") || '<div style="text-align:center;color:#64748b;margin-top:40px">Connected to LEHA AirLink Mesh! Send a message, photo, or file below.</div>';
+        window.scrollTo(0, document.body.scrollHeight);
+      }
+    } catch(_){}
+  }
+
+  async function sendText() {
+    const inp = document.getElementById("msgIn");
+    const text = inp.value.trim();
+    if (!text) return;
+    inp.value = "";
+    await fetch("/api/flow/text", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({text, sender_id:myId, sender_name:myName, sender_type:myType})
+    });
+    syncAll();
+  }
+
+  async function sendFiles(list) {
+    const arr = Array.from(list || []);
+    if (!arr.length) return;
+    const prog = document.getElementById("prog");
+    prog.style.display = "block";
+    for (let i = 0; i < arr.length; i++) {
+      const f = arr[i];
+      await new Promise((res) => {
+        const xhr = new XMLHttpRequest();
+        const t0 = performance.now();
+        const url = "/api/flow/upload?name="+encodeURIComponent(f.name)+"&sender_id="+encodeURIComponent(myId)+"&sender_name="+encodeURIComponent(myName)+"&sender_type="+encodeURIComponent(myType);
+        xhr.open("POST", url, true);
+        xhr.setRequestHeader("Content-Type", "application/octet-stream");
+        xhr.upload.onprogress = (e) => {
+          if (!e.lengthComputable) return;
+          const pct = Math.round(e.loaded * 100 / e.total);
+          const mb = ((e.loaded / 1048576) / Math.max(0.05, (performance.now() - t0)/1000)).toFixed(1);
+          prog.textContent = "Sending ("+(i+1)+"/"+arr.length+"): "+f.name+" · "+pct+"% ("+mb+" MB/s)";
+        };
+        xhr.onload = xhr.onerror = () => res();
+        xhr.send(f);
+      });
+      syncAll();
+    }
+    prog.style.display = "none";
+  }
+
+  document.getElementById("sendBtn").onclick = sendText;
+  document.getElementById("msgIn").addEventListener("keydown", (e) => { if (e.key === "Enter") sendText(); });
+  document.getElementById("mediaIn").onchange = (e) => { sendFiles(e.target.files); e.target.value = ""; };
+  document.getElementById("fileIn").onchange = (e) => { sendFiles(e.target.files); e.target.value = ""; };
+
+  joinMesh();
+  syncAll();
+  setInterval(joinMesh, 12000);
+  setInterval(syncAll, 1400);
+})();
+</script>
+</body>
+</html>"""
+        sendHtml(out, 200, htmlDoc)
+    }
+
     private fun handleServeLogo(out: OutputStream) {
         val ctx = appContext ?: return
         runCatching {
@@ -1450,7 +1711,7 @@ object PhoneFileServer {
     <p class="sub">${escapeHtml(subtitle)}</p>
     $innerHtml
     <footer class="foot">
-      <span>LEHA AirLink v1.4.2 · by LEHA</span>
+      <span>LEHA AirLink v1.5.0 · by LEHA</span>
       <span>Copyright © 2026 Le Ha</span>
     </footer>
   </main>
@@ -1825,12 +2086,12 @@ object PhoneFileServer {
 })();
 </script>"""
 
-        val htmlDoc = portalShell(
+        htmlDoc = portalShell(
             pageTitle = "Send to ${dz.title} — LEHA AirLink",
             badge = "Instant Dropzone · Multi-File",
             heading = dz.title,
             subtitle = "Send unlimited photos, videos, PDFs, ZIPs, or any files straight to ${deviceDisplayName()} at full LAN speed — zero compression.",
-            innerHtml = inner.toString()
+            innerHtml = inner
         )
         sendHtml(out, 200, htmlDoc)
     }

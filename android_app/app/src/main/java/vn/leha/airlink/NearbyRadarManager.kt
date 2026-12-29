@@ -3,9 +3,6 @@ package vn.leha.airlink
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.AdvertiseCallback
@@ -18,12 +15,10 @@ import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
 import androidx.core.app.ActivityCompat
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +27,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.net.InetAddress
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -46,23 +40,24 @@ data class BleProximityPing(
 )
 
 /**
- * Instant Zero-Config BLE Discovery & Endpoint Exchange Engine.
- * Advertises the LEHA Service UUID alongside 6-byte Manufacturer Data (IPv4 + Port)
- * so nearby phones & tablets connect directly over Wi-Fi/Hotspot in <300ms with zero laptop!
+ * 100% SILENT Zero-Config BLE Discovery & Endpoint Exchange Engine.
+ * - Embeds 6-byte IPv4+Port directly inside the PRIMARY BLE advertisement packet (16-bit Service UUID + Mfg 0x4C48)
+ *   so Samsung/Android phones discover and TCP-probe each other in <250ms without relying on dropped scan responses.
+ * - NEVER spams OS notifications during scanning (Samsung Quick Share / AirDrop style: peers silently appear live in UI).
  */
 object NearbyRadarManager {
-    private val SERVICE_UUID: ParcelUuid = ParcelUuid(UUID.fromString("4c454841-5341-4000-8000-4149524c494e"))
+    private val SHORT_SERVICE_UUID: ParcelUuid = ParcelUuid(UUID.fromString("00004c48-0000-1000-8000-00805f9b34fb"))
+    private val LEGACY_SERVICE_UUID: ParcelUuid = ParcelUuid(UUID.fromString("4c454841-5341-4000-8000-4149524c494e"))
     private const val LEHA_MFG_ID = 0x4C48 // "LH"
-    private const val CHANNEL_ID = "leha_nearby_alerts"
+    const val PERM_REQUEST_CODE = 9401
 
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val onlinePeerIds = ConcurrentHashMap.newKeySet<String>()
-    private val lastAlertAt = ConcurrentHashMap<String, Long>()
     private val lastProbeAt = ConcurrentHashMap<String, Long>()
     @Volatile private var lastSubnetSweepAt = 0L
     @Volatile private var lastAdvertisedIp = ""
+    @Volatile private var scanActive = false
+    @Volatile private var advActive = false
 
-    private var started = false
     private var advertiser: BluetoothLeAdvertiser? = null
     private var scanner: BluetoothLeScanner? = null
     private var activeAdvCallback: AdvertiseCallback? = null
@@ -70,6 +65,8 @@ object NearbyRadarManager {
 
     private val _closestBlePing = MutableStateFlow<BleProximityPing?>(null)
     val closestBlePing: StateFlow<BleProximityPing?> = _closestBlePing.asStateFlow()
+
+    fun isRadarRunning(): Boolean = scanActive || advActive
 
     fun ensurePermissionsAndStart(activity: Activity) {
         val needed = mutableListOf<String>()
@@ -92,9 +89,14 @@ object NearbyRadarManager {
             needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
         if (needed.isNotEmpty()) {
-            ActivityCompat.requestPermissions(activity, needed.toTypedArray(), 9401)
+            ActivityCompat.requestPermissions(activity, needed.toTypedArray(), PERM_REQUEST_CODE)
         }
         startBleRadar(activity.applicationContext)
+    }
+
+    fun onPermissionsOrResume(context: Context) {
+        startBleRadar(context.applicationContext)
+        refreshAdvertisingEndpoint(context.applicationContext)
     }
 
     private fun encodeEndpointBytes(ip: String, port: Int): ByteArray? {
@@ -123,7 +125,7 @@ object NearbyRadarManager {
     fun refreshAdvertisingEndpoint(context: Context) {
         val appCtx = context.applicationContext
         val currentIp = LanBridgeClient.getLocalWifiIp()
-        if (currentIp.isBlank() || currentIp == lastAdvertisedIp) return
+        if (currentIp.isBlank() || (advActive && currentIp == lastAdvertisedIp)) return
         val bm = appCtx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return
         val adapter = bm.adapter ?: return
         if (!adapter.isEnabled) return
@@ -144,53 +146,51 @@ object NearbyRadarManager {
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-            .setConnectable(false)
+            .setConnectable(true)
             .build()
 
-        // Primary packet: 128-bit Service UUID (fits comfortably in 31 bytes)
-        val primaryData = AdvertiseData.Builder()
-            .addServiceUuid(SERVICE_UUID)
+        val primaryBuilder = AdvertiseData.Builder()
+            .addServiceUuid(SHORT_SERVICE_UUID)
             .setIncludeDeviceName(false)
-            .build()
-
-        // Scan response: 6-byte IPv4+Port manufacturer data + device name (fallback without device name if name is too long)
-        val scanRespBuilder = AdvertiseData.Builder().setIncludeDeviceName(true)
         if (epBytes != null) {
-            scanRespBuilder.addManufacturerData(LEHA_MFG_ID, epBytes)
+            primaryBuilder.addManufacturerData(LEHA_MFG_ID, epBytes)
         }
-        val scanRespWithName = scanRespBuilder.build()
+        val primaryData = primaryBuilder.build()
+
+        val scanResp = AdvertiseData.Builder()
+            .setIncludeDeviceName(true)
+            .build()
 
         val fallbackCb = object : AdvertiseCallback() {
             override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
+                advActive = true
                 lastAdvertisedIp = ip
+            }
+            override fun onStartFailure(errorCode: Int) {
+                advActive = false
             }
         }
         val primaryCb = object : AdvertiseCallback() {
             override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
+                advActive = true
                 lastAdvertisedIp = ip
             }
             override fun onStartFailure(errorCode: Int) {
-                if (errorCode == ADVERTISE_FAILED_DATA_TOO_LARGE && epBytes != null) {
-                    val compactResp = AdvertiseData.Builder()
-                        .setIncludeDeviceName(false)
-                        .addManufacturerData(LEHA_MFG_ID, epBytes)
-                        .build()
+                advActive = false
+                if (errorCode == ADVERTISE_FAILED_DATA_TOO_LARGE) {
+                    val emptyResp = AdvertiseData.Builder().setIncludeDeviceName(false).build()
                     activeAdvCallback = fallbackCb
-                    runCatching { adv.startAdvertising(settings, primaryData, compactResp, fallbackCb) }
+                    runCatching { adv.startAdvertising(settings, primaryData, emptyResp, fallbackCb) }
                 }
             }
         }
         activeAdvCallback = primaryCb
-        runCatching { adv.startAdvertising(settings, primaryData, scanRespWithName, primaryCb) }
+        runCatching { adv.startAdvertising(settings, primaryData, scanResp, primaryCb) }
     }
 
     @SuppressLint("MissingPermission")
     fun startBleRadar(context: Context) {
         val appCtx = context.applicationContext
-        if (started) {
-            refreshAdvertisingEndpoint(appCtx)
-            return
-        }
         val bm = appCtx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return
         val adapter: BluetoothAdapter = bm.adapter ?: return
         if (!adapter.isEnabled) return
@@ -204,21 +204,21 @@ object NearbyRadarManager {
             ContextCompat.checkSelfPermission(appCtx, Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED
         } else true
 
-        if (canAdv) {
+        if (canAdv && (!advActive || LanBridgeClient.getLocalWifiIp() != lastAdvertisedIp)) {
             adapter.bluetoothLeAdvertiser?.let { adv ->
                 advertiser = adv
                 startAdvertisingWithEndpoint(adv, LanBridgeClient.getLocalWifiIp())
             }
         }
 
-        if (canScan) {
+        if (canScan && !scanActive) {
             runCatching {
                 scanner = adapter.bluetoothLeScanner
                 val cb = object : ScanCallback() {
                     override fun onScanResult(callbackType: Int, result: ScanResult) {
                         val addr = result.device?.address ?: return
                         val record = result.scanRecord
-                        val rawName = record?.deviceName ?: "LEHA AirLink Device"
+                        val rawName = record?.deviceName ?: "LEHA AirLink"
                         val rssi = result.rssi
                         val mfg = record?.getManufacturerSpecificData(LEHA_MFG_ID)
                         val decoded = decodeEndpointBytes(mfg)
@@ -227,95 +227,49 @@ object NearbyRadarManager {
                         val now = System.currentTimeMillis()
 
                         val prev = _closestBlePing.value
-                        if (prev == null || (now - prev.timestampMs) > 3500L || rssi >= prev.rssi - 4 || prev.address == addr) {
+                        if (prev == null || (now - prev.timestampMs) > 2500L || rssi >= prev.rssi - 3 || prev.address == addr) {
                             _closestBlePing.value = BleProximityPing(addr, rawName, rssi, peerIp, peerPort, now)
                         }
 
-                        // INSTANT AUTO-CONNECT: Probe discovered BLE peer over Wi-Fi/Hotspot immediately!
-                        if (peerIp.isNotBlank() && peerIp != LanBridgeClient.getLocalWifiIp()) {
+                        val myIp = LanBridgeClient.getLocalWifiIp()
+                        if (peerIp.isNotBlank() && peerIp != myIp) {
                             val lastP = lastProbeAt[peerIp] ?: 0L
-                            if (now - lastP > 6000L) {
+                            val alreadyOnline = PhoneFileServer.getLiveDirectPeers().any { it.online && it.ip == peerIp }
+                            val cooldown = if (alreadyOnline) 14_000L else 1_800L
+                            if (now - lastP > cooldown) {
                                 lastProbeAt[peerIp] = now
                                 bgScope.launch {
                                     LanBridgeClient.probeAndroidPeer(appCtx, peerIp, peerPort)
                                 }
                             }
-                        } else if (PhoneFileServer.getLiveDirectPeers().none { it.online } && now - lastSubnetSweepAt > 12000L) {
-                            // Peer is running an older BLE beacon without embedded IP -> auto-sweep /24 LAN immediately!
+                        } else if (PhoneFileServer.getLiveDirectPeers().none { it.online } && now - lastSubnetSweepAt > 10_000L) {
                             lastSubnetSweepAt = now
                             bgScope.launch {
                                 LanBridgeClient.scanLanForAndroidPeers(appCtx)
                             }
                         }
-
-                        notifyIfNew(appCtx, "ble-$addr", rawName, if (peerIp.isNotBlank()) "Wi-Fi + BLE (${rssi}dBm)" else "Bluetooth BLE (${rssi}dBm)")
                     }
                 }
                 scanCallback = cb
-                val filter = ScanFilter.Builder().setServiceUuid(SERVICE_UUID).build()
+                val filters = listOf(
+                    ScanFilter.Builder().setServiceUuid(SHORT_SERVICE_UUID).build(),
+                    ScanFilter.Builder().setServiceUuid(LEGACY_SERVICE_UUID).build(),
+                    ScanFilter.Builder().setManufacturerData(LEHA_MFG_ID, byteArrayOf()).build()
+                )
                 val scanSettings = ScanSettings.Builder()
                     .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
                     .build()
-                scanner?.startScan(listOf(filter), scanSettings, cb)
-                started = true
+                scanner?.startScan(filters, scanSettings, cb)
+                scanActive = true
             }
         }
     }
 
     fun onMeshSnapshot(context: Context, devices: List<MeshDeviceItem>) {
-        if (!started) startBleRadar(context) else refreshAdvertisingEndpoint(context)
-        val selfId = runCatching { LanBridgeClient.getLocalDeviceId(context) }.getOrDefault("")
-        val nowOnline = mutableSetOf<String>()
-        for (d in devices) {
-            if (!d.online || d.deviceId.isBlank() || d.deviceId == selfId) continue
-            nowOnline.add(d.deviceId)
-            if (!onlinePeerIds.contains(d.deviceId)) {
-                val label = if (d.deviceType == "pc") "PC · Wi-Fi" else "Android · Wi-Fi"
-                notifyIfNew(context.applicationContext, d.deviceId, d.name, label)
-            }
-        }
-        onlinePeerIds.retainAll(nowOnline)
-        onlinePeerIds.addAll(nowOnline)
-    }
-
-    private fun notifyIfNew(context: Context, key: String, deviceName: String, via: String) {
-        val now = System.currentTimeMillis()
-        val prev = lastAlertAt[key] ?: 0L
-        if (now - prev < 45_000L) return
-        lastAlertAt[key] = now
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-
-        val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(CHANNEL_ID, "Nearby LEHA AirLink Devices", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Instant alerts when nearby PC or Android devices running LEHA AirLink are detected"
-            }
-            mgr.createNotificationChannel(ch)
-        }
-
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        if (!scanActive || !advActive) {
+            startBleRadar(context)
         } else {
-            PendingIntent.FLAG_UPDATE_CURRENT
+            refreshAdvertisingEndpoint(context)
         }
-        val pi = PendingIntent.getActivity(context, key.hashCode(), openIntent, piFlags)
-
-        val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Nearby Device: $deviceName")
-            .setContentText("Ready for instant wireless transfer ($via)")
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(pi)
-            .build()
-        mgr.notify(key.hashCode(), notif)
     }
 }

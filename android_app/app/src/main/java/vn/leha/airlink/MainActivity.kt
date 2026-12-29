@@ -125,6 +125,24 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        PhoneFileServer.start(applicationContext)
+        NearbyRadarManager.onPermissionsOrResume(this)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NearbyRadarManager.PERM_REQUEST_CODE) {
+            NearbyRadarManager.onPermissionsOrResume(this)
+        }
+    }
 }
 
 @Composable
@@ -351,7 +369,7 @@ fun LehaAirLinkAppRoot() {
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var bridgeUrl by remember { mutableStateOf(LanBridgeClient.getSavedBridgeUrl(context)) }
-    var pcName by remember { mutableStateOf(LanBridgeClient.getSavedPcName(context).ifBlank { "Chưa kết nối" }) }
+    var pcName by remember { mutableStateOf(LanBridgeClient.getSavedPcName(context).ifBlank { "Laptop PC" }) }
     var pcMac by remember { mutableStateOf(LanBridgeClient.getSavedPcMac(context)) }
     var isConnected by remember { mutableStateOf(false) }
     var autoSaveEnabled by remember { mutableStateOf(LanBridgeClient.isAutoSaveEnabled(context)) }
@@ -574,11 +592,15 @@ fun LehaAirLinkAppRoot() {
         NearbyRadarManager.startBleRadar(context)
         phoneServerOn = PhoneFileServer.isRunning()
         mergeMeshDevices(emptyList())
-        // Instant AirDrop/Quick Share fallback: if router drops UDP/mDNS, sweep /24 once after 1.8s
-        delay(1800)
-        if (PhoneFileServer.getLiveDirectPeers().none { it.online }) {
-            LanBridgeClient.scanLanForAndroidPeers(context)
-            mergeMeshDevices(emptyList())
+        // Silent continuous Zero-Laptop discovery (if router blocks UDP/mDNS, sweeps /24 silently until a peer connects)
+        var sweepTick = 0
+        while (true) {
+            delay(if (sweepTick == 0) 1200L else 15000L)
+            if (PhoneFileServer.getLiveDirectPeers().none { it.online } && LanBridgeClient.getLocalWifiIp().isNotBlank()) {
+                LanBridgeClient.scanLanForAndroidPeers(context)
+                mergeMeshDevices(emptyList())
+            }
+            sweepTick++
         }
     }
 
@@ -981,24 +1003,25 @@ fun LehaAirLinkAppRoot() {
                                 SectionHeader("Thiết bị đồng bộ (chọn đích gửi)")
                                 Spacer(Modifier.height(10.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    // Always show paired PC node (works Online OR Offline!)
-                                    item {
-                                        val sel = selectedTargetId == "__pc__"
-                                        Surface(
-                                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { selectedTargetId = "__pc__" },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = if (sel) ColorTeal else ColorCard,
-                                            border = BorderStroke(1.dp, if (sel) ColorTeal else ColorBorder)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    if (isConnected) {
+                                        item {
+                                            val sel = selectedTargetId == "__pc__"
+                                            Surface(
+                                                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { selectedTargetId = "__pc__" },
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (sel) ColorTeal else ColorCard,
+                                                border = BorderStroke(1.dp, if (sel) ColorTeal else ColorBorder)
                                             ) {
-                                                Icon(Icons.Outlined.Laptop, contentDescription = null, tint = if (sel) Color.White else ColorTeal, modifier = Modifier.size(16.dp))
-                                                Column {
-                                                    Text(pcName, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (sel) Color.White else ColorTextPrimary, maxLines = 1)
-                                                    Text(if (isConnected) "Online" else "Offline (tự gửi khi bật)", fontSize = 10.5.sp, color = if (sel) Color(0xFFD9F2EE) else ColorTextSecondary)
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(Icons.Outlined.Laptop, contentDescription = null, tint = if (sel) Color.White else ColorTeal, modifier = Modifier.size(16.dp))
+                                                    Column {
+                                                        Text(pcName, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (sel) Color.White else ColorTextPrimary, maxLines = 1)
+                                                        Text("PC · Online", fontSize = 10.5.sp, color = if (sel) Color(0xFFD9F2EE) else ColorTeal)
+                                                    }
                                                 }
                                             }
                                         }
