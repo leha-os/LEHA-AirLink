@@ -1919,7 +1919,7 @@ object PhoneFileServer {
                 </div>"""
             )
         }
-        val htmlDoc = portalShell(
+        val val htmlDoc = portalShell(
             pageTitle = "LEHA AirLink — Instant Download",
             badge = "${if (entry.isPrivate) "🔓 Private · " else "Direct Share · "}${entry.uris.size} file(s) · ${formatRemainingMs(entry.expiresAtMs)}",
             heading = "LEHA AirLink",
@@ -2086,7 +2086,7 @@ object PhoneFileServer {
 })();
 </script>"""
 
-        htmlDoc = portalShell(
+        val htmlDoc = portalShell(
             pageTitle = "Send to ${dz.title} — LEHA AirLink",
             badge = "Instant Dropzone · Multi-File",
             heading = dz.title,
