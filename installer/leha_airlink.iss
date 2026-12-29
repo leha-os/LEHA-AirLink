@@ -1,4 +1,4 @@
-﻿﻿[Setup]
+﻿[Setup]
 AppName=LEHA AirLink
 AppVersion=1.5.0
 AppPublisher=LEHA
