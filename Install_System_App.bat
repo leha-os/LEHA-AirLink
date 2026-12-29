@@ -1,10 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title LEHA AirLink v1.0.0 - System Integration Installer
+title LEHA AirLink v1.5.0 - System Integration Installer
 
 echo ========================================================
-echo   LEHA AirLink v1.0.0 - Windows System Integration
+echo   LEHA AirLink v1.5.0 - Windows System Integration
 echo ========================================================
 echo.
 
