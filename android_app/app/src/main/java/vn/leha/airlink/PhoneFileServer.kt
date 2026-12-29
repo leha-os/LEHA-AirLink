@@ -2086,7 +2086,7 @@ object PhoneFileServer {
 })();
 </script>"""
 
-        htmlDoc = portalShell(
+        val htmlDoc = portalShell(
             pageTitle = "Send to ${dz.title} — LEHA AirLink",
             badge = "Instant Dropzone · Multi-File",
             heading = dz.title,
