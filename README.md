@@ -7,8 +7,8 @@
 <h1 align="center">LEHA AirLink</h1>
 
 <p align="center">
-  <b>Instant Cross-Platform Wireless Transfer, Two-Way Browser Dropzones &amp; Touch Beam Suite</b><br/>
-  by LEHA · Version <b>v1.5.0</b> · License: <b>Apache-2.0</b>
+  <b>Wireless file transfer, browser dropzones and Touch Beam for Windows and Android</b><br/>
+  Version <b>v1.5.0</b> · License: <b>Apache-2.0</b>
 </p>
 
 ---
